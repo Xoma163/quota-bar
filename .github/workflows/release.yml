@@ -9,6 +9,21 @@ on:
         default: false
   push:
     branches: [master]
+    # Only ship changes to the application or its build inputs. Documentation,
+    # screenshots and CI-only edits can land without prompting users to update.
+    paths:
+      - 'src/**'
+      - 'ports/**'
+      - '!ports/**/*.md'
+      - 'assets/**'
+      - 'ui/**'
+      - 'vendor/**'
+      - 'tools/settings_schema.py'
+      - 'app.manifest'
+      - 'preferences.rc'
+      - 'build.ps1'
+      - 'CMakeLists.txt'
+      - 'LICENSE'
 
 permissions:
   contents: read
