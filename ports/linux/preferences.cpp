@@ -7,7 +7,7 @@ namespace {
 struct Window {
     GtkWidget *window{}, *body{};
     std::string executable = std::filesystem::read_symlink("/proc/self/exe").string();
-    bool busy{};
+    bool busy{}, russian{};
     guint retry{};
 };
 using V = picojson::value;
@@ -20,6 +20,7 @@ void click(GtkWidget* widget, gpointer data) {
     if(cmd && *cmd) invoke(static_cast<Window*>(data),cmd);
 }
 void render(Window* ui,const V& model) {
+    ui->russian=model.get("russian").get<bool>();
     auto settings=gtk_settings_get_default();
     auto theme=string(model,"THEME");
     if(theme=="system") {
@@ -78,6 +79,19 @@ void invoke(Window* ui,const char* cmd) {
     if(!ui->window || ui->busy) return;
     if(std::string_view(cmd)=="github") {g_app_info_launch_default_for_uri("https://github.com/Xoma163/quota-bar",nullptr,nullptr);return;}
     if(ui->retry) {g_source_remove(ui->retry); ui->retry=0;}
+    if(std::string_view(cmd)=="uninstall") {
+        bool ru=ui->russian;
+        auto d=gtk_message_dialog_new(GTK_WINDOW(ui->window),GTK_DIALOG_MODAL,GTK_MESSAGE_WARNING,GTK_BUTTONS_NONE,"%s",
+            ru?"Удалить QuotaBar для текущего пользователя?":"Uninstall QuotaBar for the current user?");
+        gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),"%s",ru?
+            "Будут удалены:\n— запись QuotaBar в Secret Service;\n— настройки, кэш и журнал;\n— активная управляемая копия и её ссылки GNOME/KDE.\n\nСистемный пакет и резервные копии останутся. Это действие нельзя отменить.":
+            "This will remove:\n— the QuotaBar entry in Secret Service;\n— settings, cache and log;\n— the active managed copy and its GNOME/KDE links.\n\nSystem packages and backup versions will remain. This action cannot be undone.");
+        gtk_dialog_add_buttons(GTK_DIALOG(d),ru?"Нет":"No",GTK_RESPONSE_NO,ru?"Да":"Yes",GTK_RESPONSE_YES,nullptr);
+        gtk_dialog_set_default_response(GTK_DIALOG(d),GTK_RESPONSE_NO);
+        int answer=gtk_dialog_run(GTK_DIALOG(d)); gtk_widget_destroy(d);
+        if(answer!=GTK_RESPONSE_YES || !ui->window) return;
+        cmd="uninstall-confirmed";
+    }
     auto child=g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE,nullptr,ui->executable.c_str(),cmd,"--form",nullptr);
     if(!child) {notice(ui,"QuotaBar: helper unavailable");return;}
     ui->busy=true;
@@ -89,7 +103,12 @@ void invoke(Window* ui,const char* cmd) {
         ui->busy=false;
         try {
             if(!ok || !output) throw std::runtime_error("helper unavailable");
-            auto model=json::parse(output); render(ui,model);
+            auto model=json::parse(output);
+            if(g_subprocess_get_successful(G_SUBPROCESS(obj)) && model.get("uninstalled")==V(true) &&
+               model.get("busy")!=V(true)) {
+                gtk_widget_destroy(ui->window); g_free(output); g_object_unref(ptr); return;
+            }
+            render(ui,model);
             if(model.get("busy").get<bool>()) {
                 ui->retry=g_timeout_add(1000,[](gpointer data)->gboolean {
                     auto ui=static_cast<Window*>(data); ui->retry=0;
@@ -122,12 +141,16 @@ void invoke(Window* ui,const char* cmd) {
                             auto ui=static_cast<Window*>(g_object_get_data(G_OBJECT(c->owner),"preferences"));
                             if(ui->window) {
                                 gtk_widget_set_sensitive(ui->body,TRUE);
-                                notice(ui,ok?(c->ru?"Обновлено. Войдите в сеанс заново для обновления панели.":"Updated. Sign in to your desktop again to reload the panel."):
-                                    (c->ru?"Обновление не установлено.":"Update was not installed."));
+                                 notice(ui,ok?(c->ru?"Обновлено. Войдите в сеанс заново для обновления панели.":"Updated. Sign in to your desktop again to reload the panel."):
+                                     (c->ru?"Обновление не установлено.":"Update was not installed."));
+                                 if(ok && ui->window) gtk_widget_destroy(ui->window);
                             }
                             ui->busy=false; g_object_unref(c->owner); g_application_release(c->app); delete c;
                         },new Completion{GTK_WIDGET(g_object_ref(ui->window)),ru,app}); g_object_unref(job);
                     }
+                } else {
+                    offered=true;
+                    notice(ui,string(model,"notice") + (ui->russian ? "\nУстановка из виджета недоступна. Обновите системный пакет через пакетный менеджер либо установите подписанную пользовательскую сборку." : "\nIn-app installation is unavailable. Update your system package with its package manager or install a signed per-user build."));
                 }
             }
             if(!offered && model.contains("notice")) notice(ui,string(model,"notice"));

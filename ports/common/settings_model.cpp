@@ -81,6 +81,7 @@ void attach(Object& view) {
         else if (key=="LOGOUT") { command="logout"; enabled &= signedIn; }
         else if (key=="GITHUB") command="github";
         else if (key=="UPDATE") command="updates";
+        else if (key=="UNINSTALL") command="uninstall";
         fields.emplace_back(Object{{"id",str(key)},{"tab",str(schema::tabs[schema::fieldTabs[&f-schema::fields]].id)},{"kind",str(f.kind)},{"row",V(double(f.row))},{"label",str(label)},
             {"value",str(value)},{"command",str(command)},{"options",V(opts)},{"enabled",V(enabled)}});
     }

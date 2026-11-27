@@ -1,5 +1,6 @@
 #include "app.h"
 #include "uninstall.h"
+#include "update.h"
 #include "preferences_ids.h"
 #include "account.h"
 #include "menu.h"
@@ -119,6 +120,10 @@ std::optional<quota::Window> Application::selected() const {
 }
 
 void Application::tick() {
+    if(installing_.valid() && installing_.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
+        if(installing_.get()) {SendMessageW(window_,WM_CLOSE,0,0);return;}
+        if(!quitting_) MessageBoxW(window_,tr(L"Обновление не установлено. Проверьте соединение и права на запись, затем повторите.",L"Update not installed. Check the connection and write permissions, then retry."),L"QuotaBar",MB_ICONWARNING);
+    }
     if (checkingRelease_.valid() && checkingRelease_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         int latest = checkingRelease_.get();
         if (!quitting_) showReleaseResult(latest);
@@ -181,10 +186,9 @@ void Application::tick() {
 void Application::showReleaseResult(int latest) {
     if (latest > release::current) {
         std::wstring message = tr(L"На GitHub опубликована сборка build-", L"GitHub release: build-") + std::to_wstring(latest);
-        message += tr(L". Открыть страницу скачивания?", L". Open the download page?");
+        message += tr(L". Скачать и перезапустить?", L". Download and restart?");
         if (MessageBoxW(window_, message.c_str(), L"QuotaBar", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
-            auto url = L"https://github.com/Xoma163/quota-bar/releases/tag/build-" + std::to_wstring(latest);
-            ShellExecuteW(window_, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            if(!installing_.valid()) installing_=std::async(std::launch::async,update::install,latest);
         }
     } else {
         auto message = latest < 0 ? tr(L"Не удалось проверить обновления.", L"Could not check for updates.") :
@@ -253,7 +257,7 @@ void Application::command(int cmd) {
         ShellExecuteW(window_, L"open", L"https://github.com/Xoma163/quota-bar", nullptr, nullptr, SW_SHOWNORMAL);
         break;
     case menu::Updates:
-        if (!checkingRelease_.valid()) checkingRelease_ = std::async(std::launch::async, release::latest);
+        if (!installing_.valid() && !checkingRelease_.valid()) checkingRelease_ = std::async(std::launch::async, release::latest);
         break;
     case menu::Login: if (!signedIn_ || failure_==health::Auth) refresh(true); break;
     case menu::Logout:

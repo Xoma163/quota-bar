@@ -2,8 +2,12 @@
 #include "desktop.h"
 #include "http.h"
 #include "vault.h"
+#include <chrono>
 #include <cstdlib>
+#include <fstream>
 #include <stdexcept>
+#include <thread>
+#include <unistd.h>
 
 namespace vault {
 std::string load() {
@@ -12,10 +16,17 @@ std::string load() {
     return mode=="absent" ? "" : "fixture-token";
 }
 void save(const std::string&) { std::abort(); }
-void clear() { std::abort(); }
+void clear() {
+    if (std::string_view(std::getenv("QB_FIXTURE_VAULT")) != "uninstall") std::abort();
+    std::ofstream marker(std::string(std::getenv("HOME")) + "/vault-cleared");
+    marker.exceptions(std::ios::badbit | std::ios::failbit);
+    marker << getpid() << std::endl;
+}
 }
 namespace http {
-Response send(const wchar_t*,const wchar_t*,const std::wstring&,const std::string&) {
+Response send(const wchar_t*,const wchar_t* path,const std::wstring&,const std::string&) {
+    if (std::wstring_view(path) == L"/oauth/revoke" && std::string_view(std::getenv("QB_FIXTURE_VAULT")) == "uninstall")
+        std::this_thread::sleep_for(std::chrono::seconds(20));
     return {400,R"({"error":"invalid_grant"})"};
 }
 }

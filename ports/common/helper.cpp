@@ -8,6 +8,15 @@
 #include "poll_interval.h"
 #include "release.h"
 #include "settings_model.h"
+#include "vault.h"
+#include <chrono>
+#include <csignal>
+#include <sys/wait.h>
+#include <spawn.h>
+#include <cerrno>
+#ifndef __APPLE__
+#include "../linux/managed_install.h"
+#endif
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -19,10 +28,27 @@
 #include <locale>
 
 namespace fs = std::filesystem;
+extern char** environ;
 using Object = picojson::object;
 using Value = json::Value;
 
 namespace {
+const char* executable;
+// The separate process can be stopped even if DNS or the remote endpoint hangs.
+void boundedSignOut() {
+    pid_t child;
+    char worker[]="--uninstall-logout-worker";
+    char* args[]={const_cast<char*>(executable),worker,nullptr};
+    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    if(posix_spawnp(&child,executable,nullptr,nullptr,args,environ)!=0) return;
+    while(std::chrono::steady_clock::now()<deadline) {
+        int status; auto result=waitpid(child,&status,WNOHANG);
+        if(result==child || (result<0 && errno!=EINTR)) return;
+        usleep(10000);
+    }
+    kill(child,SIGKILL);
+    while(waitpid(child,nullptr,0)<0 && errno==EINTR) {}
+}
 bool privateDisplay() { auto v=std::getenv("QUOTABAR_PRIVACY"); return v && std::string_view(v)=="1"; }
 std::string utf8(const std::wstring& s) { return std::wstring_convert<std::codecvt_utf8<wchar_t>>{}.to_bytes(s); }
 long number(const Object& state, const char* key, long fallback = 0) {
@@ -134,12 +160,27 @@ Object run(const std::string& command) {
         return view(state, now, false);
     }
     const auto dir = stateDir();
+    if(command=="uninstall-confirmed" && fs::is_symlink(dir)) throw std::runtime_error("Unsafe state directory");
     fs::create_directories(dir);
     const auto path = dir / "state.json";
     // Lock spans token refresh and cache replacement. Competing panel readers never block login.
-    const int lock = open((dir / "lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    const int lock = open((dir / "lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (lock < 0) throw std::runtime_error("Cannot open quota lock");
     if (flock(lock, LOCK_EX | LOCK_NB) != 0) return view(readState(path), now, true);
+    if(command=="uninstall-confirmed") {
+        boundedSignOut();
+        bool cleared=true;
+        try { vault::clear(); } catch(...) { cleared=false; }
+        for(auto name:{"state.json","state.json.new"})
+            if(unlink((dir/name).c_str()) && errno!=ENOENT) throw std::runtime_error("Cannot remove local data");
+        if(!cleared) throw std::runtime_error("Cannot clear credentials");
+#ifndef __APPLE__
+        managed::removeInstallation();
+#endif
+        if(unlink((dir/"lock").c_str())) throw std::runtime_error("Cannot remove lock");
+        if(rmdir(dir.c_str()) && errno!=ENOTEMPTY && errno!=EEXIST) throw std::runtime_error("Cannot remove state directory");
+        return {{"uninstalled",Value(true)}};
+    }
     state = readState(path);
     if(command=="peek") return view(state,now,false);
     if(form::apply(state,command)) { writeState(path,state); return view(state,now,false); }
@@ -223,6 +264,8 @@ Object run(const std::string& command) {
 int main(int argc, char** argv) {
     umask(0077);
     try {
+        executable=argv[0];
+        if(argc==2 && std::string_view(argv[1])=="--uninstall-logout-worker") return account::signOut().localCredentialsCleared?0:1;
 #ifndef __APPLE__
         extern int linuxPreferences();
         for(int i=1;i<argc;++i) if(std::string_view(argv[i])=="--privacy") setenv("QUOTABAR_PRIVACY","1",1);
@@ -236,7 +279,7 @@ int main(int argc, char** argv) {
             else command=argv[i];
         }
         auto result=run(command);
-        if(showForm) form::attach(result);
+        if(showForm && !result.count("uninstalled")) form::attach(result);
         std::cout<<Value(result).serialize()<<'\n';
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

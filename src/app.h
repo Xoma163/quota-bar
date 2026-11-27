@@ -19,7 +19,7 @@ private:
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp);
     void tick();
     void refresh(bool login = false);
-    bool busy() const { return pending_.valid() || signingOut_.valid(); }
+    bool busy() const { return pending_.valid() || signingOut_.valid() || installing_.valid(); }
     void openMenu();
     menu::State uiState() const;
     void command(int cmd);
@@ -36,6 +36,7 @@ private:
     Preferences preferences_;
     int intervalMinutes_, monitor_;
     std::future<int> checkingRelease_;
+    std::future<bool> installing_;
     quota::Snapshot data_;
     std::future<quota::Snapshot> pending_;
     std::future<account::SignOutResult> signingOut_;

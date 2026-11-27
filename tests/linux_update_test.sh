@@ -9,6 +9,7 @@ initial=$root/initial
 mkdir -p "$initial/bin" "$initial/share/quotabar" "$FIXTURES" "$HOME/mock"
 install -m755 "$1" "$initial/share/quotabar/update-user.sh"
 touch "$initial/bin/codex-quota-bar"; chmod +x "$initial/bin/codex-quota-bar"
+if [ "$#" -eq 3 ]; then install -m755 "$2" "$initial/bin/codex-quota-bar"; fi
 ln -s "$initial" "$root/current"
 openssl genrsa -out "$HOME/key" 2048 2>/dev/null
 openssl pkey -in "$HOME/key" -pubout -out "$initial/share/quotabar/update.pub"
@@ -16,6 +17,11 @@ case $(uname -m) in x86_64) arch=x64;; aarch64) arch=arm64;; *) exit 77;; esac
 cd "$FIXTURES"
 file=QuotaBar-linux-$arch.tar.gz
 tar czf "$file" -C "$initial" .
+if [ "$#" -eq 3 ]; then
+    cp -a "$initial" "$HOME/candidate"
+    install -m755 "$3" "$HOME/candidate/bin/codex-quota-bar"
+    tar czf "$file" -C "$HOME/candidate" .
+fi
 { echo '# build-2'; sha256sum "$file"; } > SHA256SUMS.txt
 openssl dgst -sha256 -sign "$HOME/key" -out SHA256SUMS.sig SHA256SUMS.txt
 cat > "$HOME/mock/curl" <<'EOF'
@@ -46,5 +52,5 @@ test "$(readlink "$root/current")" = "$initial"
 mv valid.sig SHA256SUMS.sig
 "$initial/share/quotabar/update-user.sh" 2
 test "$(readlink "$root/current")" != "$initial"
-cmp "$root/current/bin/codex-quota-bar" "$initial/bin/codex-quota-bar"
+cmp "$root/current/bin/codex-quota-bar" "${3:-$initial/bin/codex-quota-bar}"
 test "$(cat "$root/build-2/bin/codex-quota-bar")" = stale

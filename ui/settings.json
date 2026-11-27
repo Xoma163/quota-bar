@@ -33,8 +33,8 @@
       [{"id":"VERSION", "type":"value", "label":["QuotaBar · local build","QuotaBar · локальная сборка"]}],
       [{"id":"UPDATE", "type":"button", "label":["Check for updates","Проверить обновления"]},{"id":"GITHUB", "type":"button", "label":["Open on GitHub","Открыть на GitHub"]}]
     ]},
-    {"id":"DANGER_ZONE", "platform":"windows", "label":["Danger Zone","Опасная зона"], "rows":[
-      [{"id":"UNINSTALL", "type":"button", "platform":"windows", "label":["Uninstall QuotaBar…","Удалить QuotaBar…"]}]
+    {"id":"DANGER_ZONE", "label":["Danger Zone","Опасная зона"], "rows":[
+      [{"id":"UNINSTALL", "type":"button", "label":["Uninstall QuotaBar…","Удалить QuotaBar…"]}]
     ]}
   ]
 }

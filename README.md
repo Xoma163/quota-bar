@@ -20,6 +20,8 @@ If macOS won’t open QuotaBar, see the [Mac first-launch guide](ports/macos/INS
 
 ## Menu and settings
 
+In General → Check for updates, Windows offers to download the build and restart the widget. macOS builds with Sparkle and signed per-user Linux installations can also install updates. Use the package manager for system packages. To uninstall, open General → Danger Zone.
+
 <details>
 <summary>Windows</summary>
 

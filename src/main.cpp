@@ -1,9 +1,11 @@
 #include "app.h"
 #include "uninstall.h"
+#include "update.h"
 #include <cwchar>
 #include <shellapi.h>
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
+    update::waitForPreviousInstance();
     if(!std::wcscmp(args,L"--uninstall-logout-worker")) return uninstall::logoutWorker();
     HANDLE single = CreateMutexW(nullptr, FALSE, L"Local\\CodexQuotaBar.Instance");
     if (!single || GetLastError() == ERROR_ALREADY_EXISTS) return 0;

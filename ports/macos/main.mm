@@ -43,6 +43,8 @@ static BOOL validState(NSDictionary* state, BOOL form) {
     QBPreferences* _preferences;
     NSMutableArray<NSString*>* _queued;
     BOOL _helperFailed;
+    BOOL _stopping;
+    NSURL* _launchedBundle;
     NSImage* _icon;
 #ifdef QUOTABAR_SPARKLE
     SPUStandardUpdaterController* _updater;
@@ -52,6 +54,7 @@ static BOOL validState(NSDictionary* state, BOOL form) {
     if([NSProcessInfo.processInfo.arguments containsObject:@"--privacy"]) setenv("QUOTABAR_PRIVACY","1",1);
     _ru = [NSLocale.preferredLanguages.firstObject hasPrefix:@"ru"];
     _preferences=[QBPreferences new];
+    _launchedBundle=NSBundle.mainBundle.bundleURL.fileReferenceURL;
     _queued=[NSMutableArray new];
 #ifdef QUOTABAR_SPARKLE
     _updater=[[SPUStandardUpdaterController alloc] initWithStartingUpdater:YES updaterDelegate:nil userDriverDelegate:nil];
@@ -59,7 +62,7 @@ static BOOL validState(NSDictionary* state, BOOL form) {
     __weak QuotaBar* weakSelf=self;
     _preferences.command=^(NSString* command) {
         if([command isEqual:@"github"]) [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://github.com/Xoma163/quota-bar"]];
-        else [weakSelf run:command];
+        else if (![command isEqual:@"uninstall-confirmed"]) [weakSelf run:command];
     };
     _item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     NSImage* icon = [[NSBundle.mainBundle imageForResource:@"quotabar"] copy];
@@ -72,31 +75,76 @@ static BOOL validState(NSDictionary* state, BOOL form) {
     _timer = [NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(NSTimer* t) { [self run:@"status"]; }];
 }
 - (void)run:(NSString*)command {
+    if (_stopping) return;
+    if ([command isEqual:@"uninstall"]) {
+        NSAlert* alert=[NSAlert new];
+        alert.alertStyle=NSAlertStyleWarning;
+        alert.messageText=_ru ? @"Удалить QuotaBar?" : @"Uninstall QuotaBar?";
+        alert.informativeText=_ru ? @"Будут удалены:\n— данные входа QuotaBar из Связки ключей (Keychain);\n— настройки и кэш QuotaBar;\n— текущее приложение QuotaBar.app (в Корзину, если установлено в /Applications или ~/Applications).\n\nЭто действие нельзя отменить"
+            : @"This will remove:\n— QuotaBar credentials from Keychain;\n— QuotaBar settings and cache;\n— the running QuotaBar.app (moved to Trash if installed in /Applications or ~/Applications).\n\nThis action cannot be undone.";
+        NSButton* no=[alert addButtonWithTitle:_ru ? @"Нет" : @"No"];
+        [alert addButtonWithTitle:_ru ? @"Да" : @"Yes"];
+        alert.window.defaultButtonCell=(NSButtonCell*)no.cell;
+        if ([alert runModal] != NSAlertSecondButtonReturn) return;
+        command=@"uninstall-confirmed";
+    }
 #ifdef QUOTABAR_SPARKLE
     if ([command isEqual:@"updates"]) { [_updater checkForUpdates:nil]; return; }
 #endif
     if (_task) { if(![command isEqual:@"status"]) [_queued addObject:command]; return; }
     NSTask* task = [NSTask new];
     task.executableURL = [NSBundle.mainBundle.executableURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"codex-quota-bar"];
-    BOOL form = _preferences.window.visible;
+    BOOL uninstall=[command isEqual:@"uninstall-confirmed"];
+    BOOL form = !uninstall && _preferences.window.visible;
     task.arguments = form ? @[command,@"--form"] : @[command];
     NSPipe* pipe = [NSPipe pipe];
     task.standardOutput = pipe;
     _task = task;
     if (![task launchAndReturnError:nullptr]) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [self finish:nil]; });
+        dispatch_async(dispatch_get_main_queue(), ^{ [self finish:nil uninstall:uninstall]; });
         return;
     }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
         NSData* data = [pipe.fileHandleForReading readDataToEndOfFile];
         [task waitUntilExit];
         id result = task.terminationStatus == 0 && data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nullptr] : nil;
-        NSDictionary* state = validState(result, form) ? result : nil;
-        dispatch_async(dispatch_get_main_queue(), ^{ [self finish:state]; });
+        NSDictionary* state = (uninstall ? [result isKindOfClass:NSDictionary.class] : validState(result, form)) ? result : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{ [self finish:state uninstall:uninstall]; });
     });
 }
-- (void)finish:(NSDictionary*)state {
-    _helperFailed = !state;
+- (void)finish:(NSDictionary*)state uninstall:(BOOL)uninstall {
+    if (uninstall) {
+        id removed=state[@"uninstalled"];
+        NSString* message=nil;
+        if (removed && CFGetTypeID((__bridge CFTypeRef)removed)==CFBooleanGetTypeID() && [removed boolValue]) {
+            _stopping=YES;
+            [_timer invalidate];
+            [_queued removeAllObjects];
+            NSURL* url=NSBundle.mainBundle.bundleURL;
+            NSString* path=url.path;
+            NSString* userApp=[NSHomeDirectory() stringByAppendingPathComponent:@"Applications/QuotaBar.app"];
+            NSDictionary* info=[NSDictionary dictionaryWithContentsOfURL:[url URLByAppendingPathComponent:@"Contents/Info.plist"]];
+            NSString* identifier=@"org.codexquotabar.widget";
+            if (!([path isEqual:@"/Applications/QuotaBar.app"] || [path isEqual:userApp]) ||
+                ![path isEqual:url.URLByResolvingSymlinksInPath.path] || ![path isEqual:_launchedBundle.filePathURL.path] ||
+                ![NSBundle.mainBundle.bundleIdentifier isEqual:identifier] || ![info[@"CFBundleIdentifier"] isEqual:identifier]) {
+                message=_ru ? @"Данные QuotaBar удалены. Текущая копия не прошла проверку установки и не перемещена в Корзину."
+                    : @"QuotaBar data was removed. The running copy did not pass the installation check and was not moved to Trash.";
+            } else {
+                NSError* error=nil;
+                if (![NSFileManager.defaultManager trashItemAtURL:_launchedBundle resultingItemURL:nullptr error:&error])
+                    message=[NSString stringWithFormat:_ru ? @"Данные QuotaBar удалены, но приложение не перемещено в Корзину. %@" : @"QuotaBar data was removed, but the app was not moved to Trash. %@", error.localizedDescription ?: @""];
+            }
+        } else {
+            message=_ru ? @"Служебная программа не подтвердила удаление данных. Приложение не перемещено в Корзину."
+                : @"The helper did not confirm data removal. The app was not moved to Trash.";
+            if ([state[@"notice"] isKindOfClass:NSString.class]) message=[message stringByAppendingFormat:@"\n%@",state[@"notice"]];
+        }
+        if (message) { NSAlert* alert=[NSAlert new]; alert.messageText=message; [alert runModal]; }
+        if (_stopping) { _task=nil; [NSApp terminate:nil]; return; }
+        state=nil;
+    }
+    _helperFailed = !uninstall && !state;
     if (state) _state = state;
     [self redraw];
     if (state[@"notice"]) {

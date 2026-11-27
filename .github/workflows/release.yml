@@ -56,6 +56,7 @@ jobs:
             & "./dist/windows-${{ matrix.arch }}/$name.exe"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+          python tests/windows_update_test.py ./dist/windows-${{ matrix.arch }}/update_test.exe ${{ matrix.arch }}
       - name: Package Windows executable
         shell: pwsh
         run: |
@@ -112,6 +113,12 @@ jobs:
         run: |
           cmake --install build --prefix "$PWD/package" --strip
           tar -czf QuotaBar-linux-${{ matrix.arch }}.tar.gz -C package .
+      - name: Exercise signed upgrade with native builds
+        if: vars.LINUX_UPDATE_PUBLIC_KEY != ''
+        run: |
+          GITHUB_RUN_NUMBER=1 cmake -S . -B rehearsal -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build rehearsal --target quota_helper --parallel
+          sh tests/linux_update_test.sh "$PWD/ports/linux/update-user.sh" "$PWD/rehearsal/codex-quota-bar" "$PWD/build/codex-quota-bar"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-${{ matrix.arch }}
@@ -123,7 +130,7 @@ jobs:
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 200M
-      PUBLIC: ${{ inputs.signed && vars.SPARKLE_PUBLIC_KEY || '' }}
+      PUBLIC: ${{ vars.SPARKLE_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -169,10 +176,16 @@ jobs:
         if: ${{ !inputs.signed }}
         run: |
           app=package/QuotaBar.app
+          if [[ -n "$PUBLIC" ]]; then
+            codesign --verify --deep --strict "$app/Contents/Frameworks/Sparkle.framework"
+          fi
           codesign --force --sign - "$app/Contents/MacOS/codex-quota-bar"
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
           ditto -c -k --keepParent "$app" QuotaBar-macos-universal.zip
+          extracted=$(mktemp -d "$RUNNER_TEMP/ad-hoc.XXXXXX")
+          ditto -x -k QuotaBar-macos-universal.zip "$extracted"
+          codesign --verify --deep --strict "$extracted/QuotaBar.app"
       - name: Sign, notarize and verify final archive
         if: inputs.signed
         env:
@@ -220,10 +233,11 @@ jobs:
           spctl --assess --type execute --verbose=4 "$final" 2> "$dir/assessment"
           grep -Fx 'source=Notarized Developer ID' "$dir/assessment"
       - name: Sign macOS update feed
-        if: inputs.signed && vars.SPARKLE_PUBLIC_KEY != ''
+        if: env.PUBLIC != ''
         env:
           KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
+          : "${KEY:?SPARKLE_PRIVATE_KEY is required when SPARKLE_PUBLIC_KEY is set}"
           sig=$(printf '%s\n' "$KEY" | "$RUNNER_TEMP/sparkle/bin/sign_update" --ed-key-file - QuotaBar-macos-universal.zip)
           cat > appcast.xml <<EOF
           <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>QuotaBar</title><item><title>QuotaBar build $GITHUB_RUN_NUMBER</title><sparkle:version>$GITHUB_RUN_NUMBER</sparkle:version><enclosure url="https://github.com/Xoma163/quota-bar/releases/download/build-$GITHUB_RUN_NUMBER/QuotaBar-macos-universal.zip" type="application/zip" $sig /></item></channel></rss>
@@ -244,6 +258,11 @@ jobs:
           let archive = try Data(contentsOf: URL(fileURLWithPath: "QuotaBar-macos-universal.zip"))
           guard key.isValidSignature(Data(base64Encoded: String(fields[1]))!, for: archive) else { exit(1) }
           SWIFT
+      - name: Install the signed archive into a temporary older app
+        if: env.PUBLIC != ''
+        timeout-minutes: 5
+        run: |
+          python3 tests/sparkle_upgrade.py "$RUNNER_TEMP/sparkle/bin/sparkle" "$GITHUB_RUN_NUMBER"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-universal
@@ -269,6 +288,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LINUX_KEY: ${{ secrets.LINUX_UPDATE_PRIVATE_KEY }}
           LINUX_PUBLIC: ${{ vars.LINUX_UPDATE_PUBLIC_KEY }}
+          SPARKLE_PUBLIC: ${{ vars.SPARKLE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           tag="build-${GITHUB_RUN_NUMBER}"
@@ -280,7 +300,10 @@ jobs:
             packages+=("$file")
           done
           { printf '# %s\n' "$tag"; sha256sum "${packages[@]}"; } > SHA256SUMS.txt
-          [[ ! -f appcast.xml ]] || packages+=(appcast.xml)
+          if [[ -n "$SPARKLE_PUBLIC" ]]; then
+            test -s appcast.xml
+            packages+=(appcast.xml)
+          fi
           if [[ -n "$LINUX_PUBLIC" ]]; then
             openssl dgst -sha256 -sign <(printf '%s\n' "$LINUX_KEY") -out SHA256SUMS.sig SHA256SUMS.txt
             openssl dgst -sha256 -verify <(printf '%s\n' "$LINUX_PUBLIC") -signature SHA256SUMS.sig SHA256SUMS.txt
