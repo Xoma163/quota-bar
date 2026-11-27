@@ -1,0 +1,370 @@
+#include "app.h"
+#include "uninstall.h"
+#include "preferences_ids.h"
+#include "account.h"
+#include "menu.h"
+#include "settings.h"
+#include "signin_dialog.h"
+#include "poll_interval.h"
+#include "release.h"
+#include <shellapi.h>
+#include <sensapi.h>
+
+namespace {
+constexpr auto controllerClass = L"CodexQuotaBar.Controller";
+constexpr UINT_PTR tickTimer = 1, alertTimer = 2;
+void openProviderUrl(HWND owner, std::string_view url) {
+    ShellExecuteW(owner, L"open", std::wstring(url.begin(), url.end()).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+bool russianUI(language::Mode mode) {
+    return language::russian(mode, PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_RUSSIAN);
+}
+}
+
+Application::Application(bool demo,bool privacy)
+    : intervalMinutes_(polling::validated(settings::read(L"intervalMinutes", 10))), monitor_(settings::read(L"monitor", 0)),
+      languageMode_(language::mode(settings::read(L"language", 0))), demo_(demo), russian_(russianUI(languageMode_)),
+      signedIn_(false), threshold_(settings::read(L"threshold", -1)),
+      alertMask_(demo ? 0 : settings::read(L"alertMask", 0)), privacy_(privacy),
+      recoverMask_(settings::read(L"recoverMask",0)), depleted_(demo ? 0 : settings::read(L"depleted",0)) {
+    int limits = settings::read(L"displayLimits", settings::read(L"fiveHour", 0) ? 1 : 0);
+    int format = settings::read(L"displayFormat", 0);
+    style_.limits = static_cast<indicator::Limits>(limits >= 0 && limits <= 2 ? limits : 0);
+    style_.format = static_cast<indicator::Format>(format >= 0 && format <= 3 ? format : 0);
+    style_.icon = settings::read(L"showIcon", 1) != 0;
+    if(!demo) try { signedIn_=account::signedIn(); }
+    catch(const std::exception&) { vaultUnavailable_=true; failure_=health::Vault; }
+}
+
+const wchar_t* Application::tr(const wchar_t* ru, const wchar_t* en) const { return russian_ ? ru : en; }
+
+int Application::run(HINSTANCE instance) {
+    WNDCLASSW wc{};
+    wc.hInstance = instance;
+    wc.lpfnWndProc = dispatch;
+    wc.lpszClassName = controllerClass;
+    if (!RegisterClassW(&wc)) return 1;
+    if (!CreateWindowExW(WS_EX_TOOLWINDOW, controllerClass, L"QuotaBar", WS_POPUP, 0, 0, 0, 0,
+                         nullptr, nullptr, instance, this)) return 1;
+    refresh();
+    tick();
+    SetTimer(window_, tickTimer, 1000, nullptr);
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (preferences_.handle() && IsDialogMessageW(preferences_.handle(), &msg)) continue;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return 0;
+}
+
+LRESULT CALLBACK Application::dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCCREATE) {
+        auto self = static_cast<Application*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+        self->window_ = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    }
+    auto self = reinterpret_cast<Application*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    return self ? self->handle(msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+LRESULT Application::handle(UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case Preferences::commandMessage:
+        if (!quitting_) { command(static_cast<int>(wp)); preferences_.sync(uiState()); }
+        return 0;
+    case WM_TIMER:
+        if (wp == tickTimer) tick();
+        if (wp == alertTimer) removeAlert();
+        return 0;
+    case TaskbarWidget::menuMessage: if (!menuOpen_ && !quitting_) openMenu(); return 0;
+    case WM_POWERBROADCAST: if (wp == PBT_APMRESUMEAUTOMATIC) refresh(); return TRUE;
+    case WM_CLOSE:
+        quitting_ = true;
+        widget_.close();
+        removeAlert();
+        if (!busy()) DestroyWindow(window_);
+        return 0;
+    case WM_DESTROY: PostQuitMessage(0); return 0;
+    default: return DefWindowProcW(window_, msg, wp, lp);
+    }
+}
+
+void Application::refresh(bool login) {
+    if (busy() || quitting_) return;
+    nextRead_ = GetTickCount64() + intervalMinutes_ * 60000ULL;
+    if (demo_) {
+        if (!updated_) {
+            const auto now = std::time(nullptr);
+            data_ = {{quota::Window{68, now + 62 * 3600}}, {quota::Window{85, now + 4 * 3600}}, 2};
+            data_.resetExpiries = std::vector<std::optional<std::time_t>>{now + 86400, now + 7 * 86400};
+        }
+        updated_ = std::time(nullptr);
+        return;
+    }
+    if (!login && !signedIn_ && !vaultUnavailable_) return;
+    pending_ = std::async(std::launch::async, [this, login, ru = russian_] {
+        if (login) account::signIn([this, ru](const std::string& code, const account::Ready& ready) {
+            openProviderUrl(nullptr, account::activeProvider().deviceUrl);
+            return showSignInCode(window_, std::wstring(code.begin(), code.end()), ru, ready);
+        }, [this] { return quitting_.load(); });
+        return account::readUsage();
+    });
+}
+
+std::optional<quota::Window> Application::selected() const {
+    if (style_.limits == indicator::Limits::Both && data_.weekly && data_.fiveHour)
+        return data_.weekly->reset < data_.fiveHour->reset ? data_.weekly : data_.fiveHour;
+    return (style_.limits == indicator::Limits::FiveHour && data_.fiveHour) || !data_.weekly ? data_.fiveHour : data_.weekly;
+}
+
+void Application::tick() {
+    if (checkingRelease_.valid() && checkingRelease_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        int latest = checkingRelease_.get();
+        if (!quitting_) showReleaseResult(latest);
+    }
+    if (signingOut_.valid() && signingOut_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const auto result = signingOut_.get();
+        data_ = {}; updated_ = resetChecked_ = 0;
+        if (result.localCredentialsCleared) { setAlertMask(0); depleted_=0; settings::write(L"depleted",0); }
+        failure_=health::None; retryNetwork_=false;
+        signedIn_ = !result.localCredentialsCleared;
+        error_.clear();
+        if (!result.localCredentialsCleared)
+            error_ = tr(L"Не удалось удалить локальный токен. Повторите выход.", L"Could not delete the local token. Try signing out again.");
+        else if (!result.revocationConfirmed)
+            error_ = tr(L"Токен удалён с устройства. Отзыв на стороне OpenAI не подтверждён.",
+                        L"Token removed from this device. Revocation by OpenAI was not confirmed.");
+        if (!quitting_ && !error_.empty()) MessageBoxW(window_, error_.c_str(), L"QuotaBar", MB_ICONWARNING);
+    }
+    if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            data_ = pending_.get();
+            if(privacy_) data_.email.clear();
+            updated_ = std::time(nullptr);
+            error_.clear();
+            failure_=health::None; retryNetwork_=false;
+            auto recovery=health::observe(data_,depleted_,recoverMask_);
+            if(recovery.depleted!=depleted_) { depleted_=recovery.depleted; settings::write(L"depleted",depleted_); }
+            if (!quitting_) updateAlert(recovery.restored);
+        } catch (const std::exception& e) {
+            std::string reason = e.what();
+            DWORD network=0;
+            failure_=health::classify(reason,IsNetworkAlive(&network)!=FALSE);
+            retryNetwork_=failure_==health::Connection || failure_==health::Offline;
+            offlineSeen_=failure_==health::Offline;
+            error_.clear();
+        }
+        try { signedIn_ = account::signedIn(); vaultUnavailable_=false; }
+        catch(const std::exception&) { vaultUnavailable_=true; failure_=health::Vault; }
+        nextRead_ = GetTickCount64() + (retryNetwork_ ? 60000ULL : intervalMinutes_ * 60000ULL);
+    }
+    if (quitting_) { if (!busy()) DestroyWindow(window_); return; }
+    if(retryNetwork_ && signedIn_ && !busy()) {
+        DWORD network=0;
+        if(!IsNetworkAlive(&network)) { offlineSeen_=true; nextRead_=GetTickCount64()+60000; }
+        else if(offlineSeen_) { offlineSeen_=false; refresh(); }
+    }
+    const auto value = selected();
+    const auto now = std::time(nullptr);
+    if (value && value->reset <= now && resetChecked_ != value->reset && !pending_.valid()) {
+        resetChecked_ = value->reset;
+        refresh();
+    } else if (GetTickCount64() >= nextRead_) refresh();
+    auto label = indicator::label(data_, style_, now, russian_);
+    label.tooltip=health::tooltip(data_,russian_,status());
+    trayLabel_ = label.full;
+    widget_.update(window_, label, failure_!=health::None || !error_.empty() || !value, monitor_);
+    if (preferences_.handle()) preferences_.sync(uiState());
+}
+
+void Application::showReleaseResult(int latest) {
+    if (latest > release::current) {
+        std::wstring message = tr(L"На GitHub опубликована сборка build-", L"GitHub release: build-") + std::to_wstring(latest);
+        message += tr(L". Открыть страницу скачивания?", L". Open the download page?");
+        if (MessageBoxW(window_, message.c_str(), L"QuotaBar", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+            auto url = L"https://github.com/Xoma163/quota-bar/releases/tag/build-" + std::to_wstring(latest);
+            ShellExecuteW(window_, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+    } else {
+        auto message = latest < 0 ? tr(L"Не удалось проверить обновления.", L"Could not check for updates.") :
+                       latest == 0 ? tr(L"Опубликованных релизов пока нет.", L"No releases published yet.") :
+                                     tr(L"У вас актуальная сборка.", L"Your build is up to date.");
+        MessageBoxW(window_, message, L"QuotaBar", MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+std::wstring Application::status() const {
+    std::wstring result = tr(L"Данные на —", L"Updated at —");
+    if (updated_) {
+        std::tm local{};
+        localtime_s(&local, &updated_);
+        wchar_t time[24];
+        std::wcsftime(time, 24, L"%H:%M", &local);
+        result = tr(L"Данные на ", L"Updated at ") + std::wstring(time);
+    }
+    if (signingOut_.valid()) result += tr(L" · Выход из аккаунта…", L" · Signing out…");
+    else if (pending_.valid()) result += tr(L" · Обновление…", L" · Updating…");
+    else if (!error_.empty()) result += L" · " + error_;
+    if(failure_!=health::None) result += std::wstring(L" · ")+health::reason(failure_,russian_);
+    return result;
+}
+
+menu::State Application::uiState() const {
+    return {data_, russian_, demo_, busy(), signedIn_, style_, threshold_, languageMode_, widget_.labelAtCursor(trayLabel_), status(),
+            intervalMinutes_, monitor_, Displays::enumerate(), checkingRelease_.valid(),privacy_,recoverMask_,failure_==health::Auth};
+}
+
+void Application::openMenu() {
+    Preferences::applyMenuTheme();
+    menuOpen_ = true;
+    int cmd = menu::show(window_, uiState());
+    menuOpen_ = false;
+    command(cmd);
+}
+
+void Application::command(int cmd) {
+    if (cmd == menu::AllDisplays || cmd >= menu::MonitorBase) {
+        monitor_ = cmd == menu::AllDisplays ? 0 : cmd - menu::MonitorBase;
+        settings::write(L"monitor", monitor_);
+        tick();
+        return;
+    }
+    for (int minutes : polling::minutes) if (cmd == menu::IntervalBase + minutes) {
+        intervalMinutes_ = minutes;
+        settings::write(L"intervalMinutes", minutes);
+        nextRead_ = GetTickCount64() + minutes * 60000ULL;
+        return;
+    }
+    switch (cmd) {
+    case menu::Settings:
+        if (preferences_.show(window_)) preferences_.sync(uiState());
+        else MessageBoxW(window_, tr(L"Не удалось открыть настройки.", L"Could not open settings."), L"QuotaBar", MB_ICONERROR);
+        break;
+    case menu::SystemLanguage: case menu::RussianLanguage: case menu::EnglishLanguage:
+        languageMode_ = language::mode(cmd - menu::SystemLanguage);
+        russian_ = russianUI(languageMode_);
+        if (!settings::write(L"language", static_cast<int>(languageMode_)))
+            MessageBoxW(window_, tr(L"Не удалось сохранить язык.", L"Could not save the language setting."), L"QuotaBar", MB_ICONWARNING);
+        tick();
+        break;
+    case menu::Refresh: refresh(); break;
+    case menu::OpenGitHub:
+        ShellExecuteW(window_, L"open", L"https://github.com/Xoma163/quota-bar", nullptr, nullptr, SW_SHOWNORMAL);
+        break;
+    case menu::Updates:
+        if (!checkingRelease_.valid()) checkingRelease_ = std::async(std::launch::async, release::latest);
+        break;
+    case menu::Login: if (!signedIn_ || failure_==health::Auth) refresh(true); break;
+    case menu::Logout:
+        if (signedIn_ && !busy() && !quitting_) signingOut_ = std::async(std::launch::async, account::signOut);
+        break;
+    case menu::Usage: openProviderUrl(window_, account::activeProvider().usageUrl); break;
+    case menu::Startup:
+        if (!settings::setStartAtLogin(!settings::startsAtLogin(),privacy_))
+            MessageBoxW(window_, tr(L"Не удалось изменить автозапуск", L"Could not change startup setting"), L"QuotaBar", MB_ICONERROR);
+        break;
+    case menu::Weekly: case menu::FiveHour: case menu::Both:
+        style_.limits = cmd == menu::Both ? indicator::Limits::Both : cmd == menu::FiveHour ? indicator::Limits::FiveHour : indicator::Limits::Weekly;
+        settings::write(L"displayLimits", static_cast<int>(style_.limits)); tick(); break;
+    case menu::WithTimer: case menu::OnlyPercent: case menu::OnlyTime: case menu::WithDate:
+        style_.format = static_cast<indicator::Format>(cmd - menu::WithTimer);
+        settings::write(L"displayFormat", cmd - menu::WithTimer); tick(); break;
+    case menu::ShowIcon:
+        style_.icon = !style_.icon; settings::write(L"showIcon", style_.icon); tick(); break;
+    case menu::RecoverWeek: case menu::RecoverFive:
+        recoverMask_^=cmd==menu::RecoverWeek ? 1 : 2;
+        settings::write(L"recoverMask",recoverMask_); break;
+    case menu::Quit: PostMessageW(window_, WM_CLOSE, 0, 0); break;
+    case menu::Uninstall: {
+        if(demo_ || quitting_ || busy() || checkingRelease_.valid()) break;
+        HWND owner=preferences_.handle();
+        // Modal dialogs pump timer messages. Prevent a refresh from rotating a token during removal.
+        KillTimer(window_,tickTimer);
+        auto answer=MessageBoxW(owner,tr(
+            L"Удалить QuotaBar с этого устройства?\n\nБудут удалены:\n"
+            L"— программа QuotaBar;\n— настройки и журнал уведомлений;\n"
+            L"— запись автозапуска и ярлыки этой копии программы\n   рядом с ней, на рабочем столе и в папке автозагрузки;\n"
+            L"— сохранённый токен входа.\n\n"
+            L"На отзыв доступа у провайдера отводится 5 секунд.\nЛокальные данные удаляются даже без сети. Это действие нельзя отменить.",
+            L"Remove QuotaBar from this device?\n\nThis will remove:\n"
+            L"— the QuotaBar app;\n— its settings and notification log;\n"
+            L"— its startup entry and shortcuts to this copy of the app\n   in its folder, on the desktop and in the Startup folder;\n"
+            L"— the saved sign-in token.\n\n"
+            L"Server sign-out has a five-second timeout.\nLocal data is removed even offline. This cannot be undone."),L"QuotaBar",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING);
+        if(answer==IDYES && !busy()) {
+            quitting_=true;
+            if(uninstall::remove(owner,russian_)){PostMessageW(window_,WM_CLOSE,0,0);break;}
+            quitting_=false;
+            MessageBoxW(owner,tr(L"Не удалось завершить удаление. Проверьте права и повторите попытку.",L"Removal could not finish. Check permissions and retry."),L"QuotaBar",MB_OK|MB_ICONERROR);
+        }
+        SetTimer(window_,tickTimer,1000,nullptr); break;
+    }
+    default:
+        if (cmd == menu::Off || (cmd >= menu::Threshold && cmd <= menu::Threshold + 100)) {
+            const int next = cmd == menu::Off ? -1 : cmd - menu::Threshold;
+            if (next < 0) setAlertMask(0);
+            threshold_ = next;
+            settings::write(L"threshold", threshold_);
+            if (error_.empty() && failure_==health::None) updateAlert();
+        }
+    }
+}
+
+void Application::setAlertMask(int mask) {
+    if (mask == alertMask_) return;
+    alertMask_ = mask;
+    if (!demo_) settings::write(L"alertMask", mask);
+}
+
+void Application::updateAlert(int restored) {
+    const auto now = std::time(nullptr);
+    auto recover = [&](const std::optional<quota::Window>& window, int bit) {
+        if (window && window->reset > now && quota::alertAction(window->remaining, threshold_, alertMask_ & bit) == quota::AlertAction::Rearm) {
+            setAlertMask(alertMask_ & ~bit);
+            settings::traceAlert("rearmed", bit == 2, window->remaining, threshold_, alertMask_);
+        }
+    };
+    recover(data_.weekly, 1);
+    recover(data_.fiveHour, 2);
+    const bool both = style_.limits == indicator::Limits::Both;
+    const bool five = (style_.limits == indicator::Limits::FiveHour && data_.fiveHour) || !data_.weekly;
+    int pending = 0;
+    std::wstring message=health::recoveryText(restored,russian_);
+    auto consider = [&](const std::optional<quota::Window>& w, int bit) {
+        if (!w || w->reset <= now || threshold_ < 0) return;
+        if (quota::alertAction(w->remaining, threshold_, alertMask_ & bit) != quota::AlertAction::Notify) {
+            settings::traceAlert((alertMask_ & bit) ? "suppressed" : "above-or-at-threshold", bit == 2, w->remaining, threshold_, alertMask_);
+            return;
+        }
+        pending |= bit;
+        if (!message.empty()) message += L"\n";
+        message += (bit == 2 ? tr(L"5 часов: ", L"5-hour limit: ") : tr(L"Недельный лимит: ", L"Weekly limit: ")) +
+                   std::to_wstring(w->remaining) + tr(L"% осталось", L"% remaining");
+    };
+    if (both || !five) consider(data_.weekly, 1);
+    if (both || five) consider(data_.fiveHour, 2);
+    if (!pending && !restored) return;
+    // Reserve this low-usage episode before calling Explorer: a failed or ambiguous
+    // delivery must not trigger another balloon on every subsequent reading.
+    setAlertMask(alertMask_ | pending);
+    NOTIFYICONDATAW icon{sizeof icon};
+    icon.hWnd = window_; icon.uID = 1; icon.uFlags = NIF_ICON | NIF_INFO;
+    icon.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_QUOTABAR));
+    icon.hBalloonIcon = icon.hIcon;
+    icon.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
+    wcscpy_s(icon.szInfoTitle, L"QuotaBar");
+    wcsncpy_s(icon.szInfo, message.c_str(), _TRUNCATE);
+    // Modify a live icon; add it only if the timer or Explorer already removed it.
+    bool sent = Shell_NotifyIconW(NIM_MODIFY, &icon) || Shell_NotifyIconW(NIM_ADD, &icon);
+    if (sent) SetTimer(window_, alertTimer, 20000, nullptr);
+    if (pending & 1) settings::traceAlert(sent ? "submitted" : "shell-error", false, data_.weekly->remaining, threshold_, alertMask_);
+    if (pending & 2) settings::traceAlert(sent ? "submitted" : "shell-error", true, data_.fiveHour->remaining, threshold_, alertMask_);
+}
+
+void Application::removeAlert() {
+    KillTimer(window_, alertTimer);
+    NOTIFYICONDATAW icon{sizeof icon};
+    icon.hWnd = window_; icon.uID = 1;
+    Shell_NotifyIconW(NIM_DELETE, &icon);
+}

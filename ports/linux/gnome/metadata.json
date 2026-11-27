@@ -1,0 +1,7 @@
+{
+  "uuid": "quota-bar@codexquotabar.local",
+  "name": "QuotaBar",
+  "description": "Remaining Codex quota and time until reset",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "version": 1
+}

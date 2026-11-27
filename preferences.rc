@@ -1,0 +1,6 @@
+#include <windows.h>
+#include "src/preferences_ids.h"
+IDI_QUOTABAR ICON "assets/quotabar.ico"
+PICOJSON_NOTICE RCDATA "picojson-NOTICE.txt"
+QUOTABAR_LICENSE RCDATA "LICENSE"
+#include "settings_layout.rcinc"

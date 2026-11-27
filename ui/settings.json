@@ -1,0 +1,40 @@
+{
+  "title": ["QuotaBar — Settings", "QuotaBar — Настройки"],
+  "tabs": [
+    {"id":"general", "label":["General","Общие"], "groups":["INDICATOR","BEHAVIOR","ABOUT","DANGER_ZONE"]},
+    {"id":"openai-codex", "label":["OpenAI Codex","OpenAI Codex"], "groups":["ACCOUNT","QUOTA","NOTIFICATIONS"]}
+  ],
+  "sections": [
+    {"id":"INDICATOR", "label":["Indicator","Индикатор"], "rows":[
+      [{"id":"THEME", "type":"choice", "label":["Settings theme","Тема настроек"], "options":[["system","System default","Как в системе"],["dark","Dark","Тёмная"],["light","Light","Светлая"]]}],
+      [{"id":"FORMAT", "type":"choice", "label":["Label format","Формат строки"], "options":[["timer","Percent and time","Процент и время"],["percent","Percent only","Только процент"],["time","Time only","Только время"],["date","Percent and reset date","Процент и дата сброса"]]}],
+      [{"id":"DISPLAY", "type":"choice", "platform":"windows", "label":["Show on monitor","Показывать на мониторе"]}],
+      [{"id":"SHOW_QUOTA_ICON", "type":"toggle", "label":["Show icon next to quota","Показывать значок рядом с лимитом"]}],
+      [{"id":"PREVIEW", "type":"value", "label":["Preview: ","Предпросмотр: "]}]
+    ]},
+    {"id":"BEHAVIOR", "label":["Behavior","Поведение"], "rows":[
+      [{"id":"LANGUAGE", "type":"choice", "label":["Language","Язык"], "options":[["system","System default","Как в системе"],["ru","Русский","Русский"],["en","English","English"]]}],
+      [{"id":"STARTUP", "type":"toggle", "platform":"windows", "label":["Start at login","Запускать при входе в систему"]}]
+    ]},
+    {"id":"QUOTA", "label":["Limits","Лимиты"], "rows":[
+      [{"id":"LIMIT", "type":"choice", "label":["Displayed limit","Лимит на панели"], "options":[["weekly","Weekly","Недельный"],["five","5 hours","5 часов"],["both","Both limits","Оба лимита"]]}],
+      [{"id":"INTERVAL", "type":"choice", "label":["Refresh interval","Частота проверки"]}],
+      [{"id":"THRESHOLD", "type":"choice", "label":["Notify when below","Уведомлять при остатке <"]}]
+    ]},
+    {"id":"NOTIFICATIONS", "label":["Notify when quota recovers","Уведомлять при восстановлении квоты"], "rows":[
+      [{"id":"RECOVER_WEEK", "type":"toggle", "label":["Weekly limit","Недельный лимит"]}],
+      [{"id":"RECOVER_FIVE", "type":"toggle", "label":["Five-hour limit","Пятичасовой лимит"]}]
+    ]},
+    {"id":"ACCOUNT", "label":["Account","Аккаунт"], "rows":[
+      [{"id":"EMAIL", "type":"value", "label":["",""]}],
+      [{"id":"LOGIN", "type":"button", "label":["Sign in with browser…","Войти через браузер…"]},{"id":"LOGOUT", "type":"button", "label":["Sign out","Выйти из аккаунта"]}]
+    ]},
+    {"id":"ABOUT", "label":["About","О программе"], "rows":[
+      [{"id":"VERSION", "type":"value", "label":["QuotaBar · local build","QuotaBar · локальная сборка"]}],
+      [{"id":"UPDATE", "type":"button", "label":["Check for updates","Проверить обновления"]},{"id":"GITHUB", "type":"button", "label":["Open on GitHub","Открыть на GitHub"]}]
+    ]},
+    {"id":"DANGER_ZONE", "platform":"windows", "label":["Danger Zone","Опасная зона"], "rows":[
+      [{"id":"UNINSTALL", "type":"button", "platform":"windows", "label":["Uninstall QuotaBar…","Удалить QuotaBar…"]}]
+    ]}
+  ]
+}

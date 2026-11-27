@@ -1,0 +1,29 @@
+# QuotaBar
+
+[English](README.md) · Русский
+
+Смотрите, сколько осталось лимита у вашего AI-провайдера, не открывая браузер.
+
+![Остаток лимита и время до сброса на панели задач Windows](docs/screenshots/windows-taskbar.png)
+
+QuotaBar показывает недельный и пятичасовой лимиты Codex рядом. Включите уведомления, чтобы узнать, когда лимит почти исчерпан или снова доступен.
+
+**Скачать:**
+
+<div style="display:flex;align-items:center;gap:5px;white-space:nowrap"><img src="docs/icons/windows.svg" width="16" height="16" alt="" style="display:inline-block;margin:0"> <span><strong>Windows</strong> — <a href="https://github.com/Xoma163/quota-bar/releases/latest/download/QuotaBar-windows-x64.exe">x64</a> · <a href="https://github.com/Xoma163/quota-bar/releases/latest/download/QuotaBar-windows-arm64.exe">ARM64</a></span></div>
+<div style="display:flex;align-items:center;gap:5px;white-space:nowrap"><img src="docs/icons/macos.svg" width="16" height="16" alt="" style="display:inline-block;margin:0"> <span><strong>macOS</strong> — <a href="https://github.com/Xoma163/quota-bar/releases/latest/download/QuotaBar-macos-universal.zip">Universal</a></span></div>
+<div style="display:flex;align-items:center;gap:5px;white-space:nowrap"><img src="docs/icons/linux.svg" width="16" height="16" alt="" style="display:inline-block;margin:0"> <span><strong>Linux</strong> — <a href="https://github.com/Xoma163/quota-bar/releases/latest/download/QuotaBar-linux-x64.tar.gz">x64</a> · <a href="https://github.com/Xoma163/quota-bar/releases/latest/download/QuotaBar-linux-arm64.tar.gz">ARM64</a></span></div>
+
+На Windows достаточно запустить `.exe`. Для Linux есть [инструкция по установке в GNOME и KDE](ports/linux/INSTALL.ru.md).
+
+Если macOS не открывает QuotaBar, см. [инструкцию для Mac](ports/macos/INSTALL.ru.md).
+
+## Меню и настройки
+
+![Меню QuotaBar](docs/screenshots/windows-menu.png)
+
+| Общие | OpenAI Codex |
+| --- | --- |
+| ![Настройки индикатора](docs/screenshots/windows-general.png) | ![Настройки лимитов](docs/screenshots/windows-codex.png) |
+
+Лицензия: [Apache 2.0 с Commons Clause 1.0](LICENSE). Пользоваться на работе можно.

@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "org.codexquotabar.panel",
+    "Name": "QuotaBar",
+    "Description": "Remaining Codex quota and time until reset",
+    "Icon": "org.codexquotabar.panel",
+    "Version": "0.2.0",
+    "License": "Apache 2.0 with Commons Clause 1.0"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

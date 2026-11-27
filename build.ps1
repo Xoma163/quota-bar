@@ -1,0 +1,38 @@
+param([string]$Zig = 'zig', [switch]$Test, [ValidateSet('native', 'x64', 'arm64')][string]$Arch = 'native')
+$ErrorActionPreference = 'Stop'
+Push-Location $PSScriptRoot
+try {
+    $out = if ($Arch -eq 'native') { 'dist' } else { "dist/windows-$Arch" }
+    New-Item -ItemType Directory -Force $out | Out-Null
+    python tools/settings_schema.py ui/settings.json "$out/generated"
+    if ($LASTEXITCODE) { throw 'Settings schema generation failed.' }
+    $flags = @('-std=c++17', '-Os', '-s', '-DNOMINMAX', '-DUNICODE', '-D_UNICODE', '-Ivendor', '-Isrc')
+    if ($env:GITHUB_RUN_NUMBER -match '^\d+$') { $flags += "-DQUOTABAR_BUILD=$($env:GITHUB_RUN_NUMBER)" }
+    $targets = @{ x64 = 'x86_64-windows-gnu'; arm64 = 'aarch64-windows-gnu' }
+    $flags += "-I$out/generated"
+    if ($Arch -ne 'native') { $flags += @('-target', $targets[$Arch], '-mcpu=baseline') }
+    $sources = (Get-ChildItem src -Recurse -Filter '*.cpp' -File).FullName
+    $platformLibs = @('-lcrypt32')
+    Push-Location "$out/generated"
+    try {
+        & $Zig rc /fo settings.res preferences.rc
+        if ($LASTEXITCODE) { throw 'Dialog resource compilation failed.' }
+    } finally { Pop-Location }
+    & $Zig c++ @flags @sources -municode '-Wl,--subsystem,windows' "$out/generated/settings.res" app.manifest -luser32 -lgdi32 -ladvapi32 -lshell32 -lwinhttp -lcomctl32 -lsensapi -ldwmapi -luxtheme @platformLibs -o "$out/QuotaBar.exe"
+    if ($LASTEXITCODE -ne 0) { throw 'QuotaBar build failed.' }
+    if ($Test) {
+        & $Zig c++ @flags src/quota.cpp src/providers/codex/usage.cpp tests/quota_test.cpp -o "$out/quota_test.exe"
+        if ($LASTEXITCODE -ne 0) { throw 'Test build failed.' }
+        & $Zig c++ @flags src/account.cpp src/providers/codex/provider.cpp src/providers/codex/usage.cpp src/quota.cpp src/http_common.cpp tests/logout_test.cpp -o "$out/logout_test.exe"
+        if ($LASTEXITCODE -ne 0) { throw 'Logout test build failed.' }
+        $hostArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+        if ($Arch -eq 'native' -or $Arch -eq $hostArch) {
+            & "./$out/quota_test.exe"
+            if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
+            & "./$out/logout_test.exe"
+            if ($LASTEXITCODE -ne 0) { throw 'Logout tests failed.' }
+        } else { Write-Host "Cross-compiled tests; run $out/quota_test.exe on Windows $Arch." }
+    }
+} finally {
+    Pop-Location
+}

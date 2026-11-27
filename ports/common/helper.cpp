@@ -1,0 +1,243 @@
+#include "account.h"
+#include "desktop.h"
+#include "json.h"
+#include "language.h"
+#include "indicator.h"
+#include "usage_health.h"
+#include "account_label.h"
+#include "poll_interval.h"
+#include "release.h"
+#include "settings_model.h"
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <codecvt>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <locale>
+
+namespace fs = std::filesystem;
+using Object = picojson::object;
+using Value = json::Value;
+
+namespace {
+bool privateDisplay() { auto v=std::getenv("QUOTABAR_PRIVACY"); return v && std::string_view(v)=="1"; }
+std::string utf8(const std::wstring& s) { return std::wstring_convert<std::codecvt_utf8<wchar_t>>{}.to_bytes(s); }
+long number(const Object& state, const char* key, long fallback = 0) {
+    auto it = state.find(key);
+    return it != state.end() && it->second.is<double>() ? static_cast<long>(it->second.get<double>()) : fallback;
+}
+void put(Object& state, const char* key, long n) { state[key] = Value(static_cast<double>(n)); }
+
+fs::path stateDir() {
+    const char* home = std::getenv("HOME");
+    if (!home || !*home) throw std::runtime_error("HOME not set");
+#ifdef __APPLE__
+    return fs::path(home) / "Library/Application Support/CodexQuotaBar";
+#else
+    auto xdg = std::getenv("XDG_STATE_HOME");
+    return (xdg && *xdg ? fs::path(xdg) : fs::path(home) / ".local/state") / "codex-quota-bar";
+#endif
+}
+
+Object readState(const fs::path& file) {
+    if (!fs::exists(file)) return {};
+    std::ifstream in(file);
+    std::string text{std::istreambuf_iterator<char>(in), {}};
+    try { return json::parse(text).get<Object>(); } catch (...) { return {}; }
+}
+void writeState(const fs::path& path, const Object& state) {
+    auto temp = path.string() + ".new";
+    std::ofstream out(temp);
+    out << Value(state).serialize();
+    out.close();
+    if (!out) throw std::runtime_error("Cannot save quota state");
+    fs::rename(temp, path);
+}
+
+void record(Object& state, const quota::Snapshot& snapshot, std::time_t now) {
+    auto set = [&](const char* percent, const char* reset, std::optional<quota::Window> w) {
+        put(state, percent, w ? w->remaining : -1);
+        put(state, reset, w ? w->reset : 0);
+    };
+    set("week", "weekReset", snapshot.weekly);
+    set("five", "fiveReset", snapshot.fiveHour);
+    put(state, "credits", snapshot.resetCredits.value_or(-1));
+    state["email"]=Value(privateDisplay()?std::string{}:snapshot.email);
+    state["nickname"]=Value(privateDisplay()?std::string{}:snapshot.nickname);
+    put(state, "updated", now);
+    put(state, "failed", 0);
+}
+
+Object view(const Object& state, std::time_t now, bool busy) {
+    auto mode = language::mode(number(state, "language"));
+    bool ru = language::russian(mode, desktop::russian());
+    bool five = number(state, "week", -1) < 0 || (number(state, "short") && number(state, "five", -1) >= 0);
+    auto stringValue=[&](const char* key, std::string fallback) { auto it=state.find(key); return it!=state.end() && it->second.is<std::string>() ? it->second.get<std::string>() : fallback; };
+    const auto limit=stringValue("LIMIT",five?"five":"weekly"), format=stringValue("FORMAT","timer");
+    quota::Snapshot snapshot;
+    if(number(state,"five",-1)>=0) snapshot.fiveHour=quota::Window{int(number(state,"five")),number(state,"fiveReset")};
+    if(number(state,"week",-1)>=0) snapshot.weekly=quota::Window{int(number(state,"week")),number(state,"weekReset")};
+    indicator::Style style;
+    style.limits=limit=="both"?indicator::Limits::Both:limit=="five"?indicator::Limits::FiveHour:indicator::Limits::Weekly;
+    style.format=format=="percent"?indicator::Format::Percent:format=="time"?indicator::Format::Time:format=="date"?indicator::Format::Date:indicator::Format::Countdown;
+    auto label=std::wstring_convert<std::codecvt_utf8<wchar_t>>{}.to_bytes(indicator::label(snapshot,style,now,ru).full);
+    const int interval=polling::validated(number(state,"interval",10));
+    auto updated = static_cast<std::time_t>(number(state, "updated"));
+    std::string info;
+    if (updated) {
+        char time[32]{};
+        std::strftime(time, sizeof time, "%H:%M", std::localtime(&updated));
+        info = std::string(ru ? "Данные на " : "Updated at ") + time;
+    } else info = ru ? "Войдите для просмотра лимитов" : "Sign in to see usage";
+    if (number(state, "failed")) info += " · "+utf8(health::reason(static_cast<health::Failure>(number(state,"failure",health::Other)),ru));
+    if (busy) info += " …";
+    Object out{{"label", Value(label)}, {"status", Value(info)},
+               {"stale", Value(!updated || number(state, "failed") != 0 || now - updated > interval*60+60)},
+               {"both", Value(number(state, "week", -1) >= 0 && number(state, "five", -1) >= 0)},
+               {"short", Value(five)}, {"busy", Value(busy)}};
+    put(out, "threshold", number(state, "threshold", -1));
+    put(out, "language", static_cast<int>(mode));
+    out["russian"] = Value(ru);
+    out["THEME"]=Value(stringValue("THEME","system"));
+    out["preview"]=Value(utf8(indicator::preview(snapshot,style,now,ru)));
+    const auto& provider = account::activeProvider();
+    out["providerId"] = Value(std::string(provider.id));
+    out["providerHeading"] = Value(std::string(provider.menuHeading));
+    out["usageUrl"] = Value(std::string(provider.usageUrl));
+    out["signedIn"] = Value(number(state, "signedIn") != 0);
+    out["needsLogin"] = Value(number(state,"failed") && number(state,"failure")==health::Auth);
+    out["accountLabel"]=Value(identity::menuAccount(provider.name,number(state,"signedIn")!=0,privateDisplay(),ru,stringValue("nickname",""),stringValue("email","")));
+    put(out, "credits", number(state, "credits", -1));
+    put(out,"interval",interval); out["FORMAT"]=Value(format); out["LIMIT"]=Value(limit);
+    out["hasFive"]=Value(bool(snapshot.fiveHour)); out["hasWeek"]=Value(bool(snapshot.weekly));
+    out["icon"]=Value(number(state,"showIcon",1)!=0); out["email"]=Value(privateDisplay()?std::string{}:stringValue("email",""));
+    out["private"]=Value(privateDisplay());
+    out["tooltip"]=Value(utf8(health::tooltip(snapshot,ru,L""))+info);
+    for(auto key:{"RECOVER_WEEK","RECOVER_FIVE"}) out[key]=Value(number(state,key)!=0);
+    return out;
+}
+
+void clearAccount(Object& state) {
+    Object preferences;
+    for(auto key:{"language","interval","threshold","FORMAT","LIMIT","THEME","showIcon","RECOVER_WEEK","RECOVER_FIVE"})
+        if(state.count(key)) preferences[key]=state.at(key);
+    state=std::move(preferences);
+}
+Object run(const std::string& command) {
+    auto now = std::time(nullptr);
+    Object state;
+    if (command == "demo") {
+        record(state, {{quota::Window{68, now + 62 * 3600}}, {quota::Window{85, now + 14400}}, 2}, now);
+        return view(state, now, false);
+    }
+    const auto dir = stateDir();
+    fs::create_directories(dir);
+    const auto path = dir / "state.json";
+    // Lock spans token refresh and cache replacement. Competing panel readers never block login.
+    const int lock = open((dir / "lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (lock < 0) throw std::runtime_error("Cannot open quota lock");
+    if (flock(lock, LOCK_EX | LOCK_NB) != 0) return view(readState(path), now, true);
+    state = readState(path);
+    if(command=="peek") return view(state,now,false);
+    if(form::apply(state,command)) { writeState(path,state); return view(state,now,false); }
+    if(command=="updates") { auto result=view(state,now,false); put(result,"latestBuild",release::latest()); put(result,"currentBuild",release::current); return result; }
+    if (command == "language=system" || command == "language=ru" || command == "language=en") {
+        put(state, "language", command == "language=ru" ? 1 : command == "language=en" ? 2 : 0);
+        writeState(path, state);
+        return view(state, now, false);
+    }
+    const auto mode = language::mode(number(state, "language"));
+    const bool ru = language::russian(mode, desktop::russian());
+    bool refresh = command == "login" || command == "refresh";
+    if (command == "logout") {
+        const auto result = account::signOut();
+        if (!result.localCredentialsCleared) throw std::runtime_error("Could not delete the local token");
+        clearAccount(state);
+        put(state, "language", static_cast<int>(mode));
+        put(state, "next", now + 600);
+        writeState(path, state);
+        auto out = view(state, now, false);
+        out["revocationConfirmed"] = Value(result.revocationConfirmed);
+        if (!result.revocationConfirmed) out["status"] = Value(std::string(ru ?
+            "Токен удалён с устройства. Отзыв на стороне OpenAI не подтверждён." :
+            "Token removed from this device. Revocation by OpenAI was not confirmed."));
+        return out;
+    }
+    else if (command == "switch") put(state, "short", !number(state, "short"));
+    else if (command.rfind("threshold=", 0) == 0) {
+        auto n = std::stoi(command.substr(10));
+        if (n != -1 && (n < 0 || n > 100 || n % 5)) throw std::runtime_error("Invalid threshold");
+        if (n != number(state, "threshold", -1)) { put(state, "fiveLatched", 0); put(state, "weekLatched", 0); }
+        put(state, "threshold", n);
+    } else if (!refresh && command != "status") throw std::runtime_error("Unknown command");
+
+    auto next = number(state, "next");
+    auto seconds=polling::validated(number(state,"interval",10))*60;
+    if(command=="status" && number(state,"failed") && number(state,"failure")==health::Offline && desktop::online()) refresh=true;
+    if (refresh || now >= next || next > now + seconds) {
+        try {
+            if (command == "login") account::signIn([ru](const std::string& code, const account::Ready& ready) { return desktop::presentCode(code, ru, ready); }, [] { return false; });
+            bool signedIn = account::signedIn();
+            put(state, "signedIn", signedIn);
+            if (signedIn) {
+                auto snapshot=account::readUsage();
+                auto recovery=health::observe(snapshot,number(state,"depleted"),
+                    (number(state,"RECOVER_WEEK")?1:0)|(number(state,"RECOVER_FIVE")?2:0));
+                put(state,"depleted",recovery.depleted);
+                if(recovery.restored) desktop::notify(utf8(health::recoveryText(recovery.restored,ru)));
+                record(state,snapshot,now=std::time(nullptr));
+                const auto selected=view(state,now,false).at("LIMIT").get<std::string>();
+                const bool useFive = number(state,"week",-1)<0 || (selected=="five" && number(state,"five",-1)>=0);
+                for (bool five : {false, true}) {
+                    if (number(state, five ? "fiveReset" : "weekReset") <= now) continue;
+                    const auto pct = number(state, five ? "five" : "week");
+                    const auto tag = five ? "fiveLatched" : "weekLatched";
+                    const auto action = quota::alertAction(pct, number(state, "threshold", -1), number(state, tag) != 0);
+                    if (action == quota::AlertAction::Rearm) put(state, tag, 0);
+                    if (action == quota::AlertAction::Notify && (selected=="both" || five == useFive)) {
+                        desktop::notify((ru ? "Осталось " : "Remaining: ") + std::to_string(pct) + "%");
+                        put(state, tag, 1);
+                    }
+                }
+            } else { clearAccount(state); }
+        } catch (const std::exception& e) {
+            put(state,"failed",1);
+            auto failure=health::classify(e.what(),desktop::online()); put(state,"failure",failure);
+            if(failure==health::Connection) seconds=std::min(seconds,60);
+        }
+        next = std::time(nullptr) + seconds;
+        for (auto field : {"fiveReset", "weekReset"}) {
+            auto reset = number(state, field);
+            if (reset > now && reset < next) next = reset;
+        }
+        put(state, "next", next);
+    } else if (command == "status") return view(state, now, false);
+    writeState(path, state);
+    return view(state, std::time(nullptr), false);
+}
+}
+
+int main(int argc, char** argv) {
+    umask(0077);
+    try {
+#ifndef __APPLE__
+        extern int linuxPreferences();
+        for(int i=1;i<argc;++i) if(std::string_view(argv[i])=="--privacy") setenv("QUOTABAR_PRIVACY","1",1);
+        if(argc>1 && std::string_view(argv[1])=="settings") return linuxPreferences();
+#endif
+        std::string command="status"; bool showForm=false;
+        for(int i=1;i<argc;++i) {
+            std::string_view arg=argv[i];
+            if(arg=="--privacy") setenv("QUOTABAR_PRIVACY","1",1);
+            else if(arg=="--form") showForm=true;
+            else command=argv[i];
+        }
+        auto result=run(command);
+        if(showForm) form::attach(result);
+        std::cout<<Value(result).serialize()<<'\n';
+    }
+    catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
+}

@@ -1,0 +1,249 @@
+name: Release QuotaBar
+
+on:
+  workflow_dispatch:
+    inputs:
+      signed:
+        description: Exercise production signing without publishing
+        type: boolean
+        default: false
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - {arch: x64, runner: windows-2022}
+          - {arch: arm64, runner: windows-11-arm}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Build and test
+        shell: pwsh
+        run: |
+          python -m pip install --only-binary=:all: --no-deps ziglang==0.14.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zig = python -c "import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).with_name('zig.exe'))"
+          ./build.ps1 -Zig $zig -Arch ${{ matrix.arch }} -Test
+          Copy-Item dist/windows-${{ matrix.arch }}/QuotaBar.exe QuotaBar-windows-${{ matrix.arch }}.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: QuotaBar-windows-${{ matrix.arch }}.exe
+          if-no-files-found: error
+
+  linux:
+    strategy:
+      matrix:
+        include:
+          - {arch: x64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libsecret-1-dev libcurl4-openssl-dev xvfb xauth x11-utils dbus-daemon
+      - name: Build, test and package
+        env:
+          PEM: ${{ vars.LINUX_UPDATE_PUBLIC_KEY }}
+        run: |
+          args=()
+          if [[ -n "$PEM" ]]; then
+            printf '%s\n' "$PEM" > "$RUNNER_TEMP/update.pub"
+            openssl pkey -pubin -in "$RUNNER_TEMP/update.pub" -noout
+            args+=("-DQUOTABAR_UPDATE_PUBLIC_KEY=$RUNNER_TEMP/update.pub")
+          fi
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "${args[@]}"
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+          dbus-run-session -- xvfb-run -a python3 tests/gtk_window_smoke.py build/codex-quota-bar
+          sh tests/linux_update_test.sh "$PWD/ports/linux/update-user.sh"
+          cmake --install build --prefix "$PWD/package" --strip
+          tar -czf QuotaBar-linux-${{ matrix.arch }}.tar.gz -C package .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: QuotaBar-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build universal app, test and package
+        env:
+          PUBLIC: ${{ inputs.signed && vars.SPARKLE_PUBLIC_KEY || '' }}
+        run: |
+          args=()
+          if [[ -n "$PUBLIC" ]]; then
+            mkdir -p "$RUNNER_TEMP/sparkle"
+            curl -fsSL https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz -o sparkle.tar.xz
+            echo '1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27  sparkle.tar.xz' | shasum -a 256 -c -
+            tar xf sparkle.tar.xz -C "$RUNNER_TEMP/sparkle"
+            args+=("-DQUOTABAR_SPARKLE_DIR=$RUNNER_TEMP/sparkle")
+          fi
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "${args[@]}" \
+            '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_OSX_SYSROOT=macosx
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix "$PWD/package"
+          app=package/QuotaBar.app
+          plist="$app/Contents/Info.plist"
+          plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$plist"
+          if [[ -n "$PUBLIC" ]]; then
+            plutil -insert SUPublicEDKey -string "$PUBLIC" "$plist"
+            plutil -insert SUFeedURL -string https://github.com/Xoma163/quota-bar/releases/latest/download/appcast.xml "$plist"
+            plutil -insert SUEnableAutomaticChecks -bool NO "$plist"
+          fi
+          for binary in QuotaBar codex-quota-bar; do
+            lipo "$app/Contents/MacOS/$binary" -verify_arch arm64 x86_64
+          done
+      - name: Package ad-hoc signed universal app
+        if: ${{ !inputs.signed }}
+        run: |
+          app=package/QuotaBar.app
+          codesign --force --sign - "$app/Contents/MacOS/codex-quota-bar"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" QuotaBar-macos-universal.zip
+      - name: Sign, notarize and verify final archive
+        if: inputs.signed
+        env:
+          P12: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          IDENTITY: ${{ vars.MAC_SIGN_IDENTITY }}
+          KEY_ID: ${{ vars.APPLE_API_KEY_ID }}
+          ISSUER: ${{ vars.APPLE_API_ISSUER_ID }}
+          P8: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          : "${P12:?}" "${P12_PASSWORD:?}" "${IDENTITY:?}" "${KEY_ID:?}" "${ISSUER:?}" "${P8:?}"
+          umask 077
+          dir=$(mktemp -d "$RUNNER_TEMP/sign.XXXXXX")
+          kc="$dir/build.keychain-db"
+          trap 'security delete-keychain "$kc" >/dev/null 2>&1 || true; rm -rf "$dir"' EXIT
+          password=$(openssl rand -hex 32)
+          printf '%s' "$P12" | base64 -D > "$dir/cert.p12"
+          printf '%s\n' "$P8" > "$dir/key.p8"
+          security create-keychain -p "$password" "$kc"
+          security unlock-keychain -p "$password" "$kc"
+          security import "$dir/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" "$HOME/Library/Keychains/login.keychain-db"
+          app=package/QuotaBar.app
+          sign=(codesign --force --timestamp --options runtime --keychain "$kc" --sign "$IDENTITY")
+          fw="$app/Contents/Frameworks/Sparkle.framework"
+          if [[ -d "$fw" ]]; then
+            while IFS= read -r -d '' code; do
+              "${sign[@]}" --preserve-metadata=entitlements "$code"
+            done < <(find "$fw" -depth \( -name '*.xpc' -o -name '*.app' -o -type f -name Autoupdate \) -print0)
+            "${sign[@]}" "$fw"
+          fi
+          "${sign[@]}" "$app/Contents/MacOS/codex-quota-bar"
+          "${sign[@]}" "$app"
+          ditto -c -k --keepParent "$app" "$dir/submission.zip"
+          xcrun notarytool submit "$dir/submission.zip" --key "$dir/key.p8" --key-id "$KEY_ID" --issuer "$ISSUER" --wait --timeout 40m --output-format json > "$dir/result.json"
+          [[ $(plutil -extract status raw "$dir/result.json") == Accepted ]]
+          xcrun stapler staple "$app"
+          ditto -c -k --keepParent "$app" QuotaBar-macos-universal.zip
+          ditto -x -k QuotaBar-macos-universal.zip "$dir/extracted"
+          final="$dir/extracted/QuotaBar.app"
+          codesign --verify --deep --strict "$final"
+          xcrun stapler validate "$final"
+          spctl --assess --type execute --verbose=4 "$final" 2> "$dir/assessment"
+          grep -Fx 'source=Notarized Developer ID' "$dir/assessment"
+      - name: Sign macOS update feed
+        if: inputs.signed && vars.SPARKLE_PUBLIC_KEY != ''
+        env:
+          KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          sig=$(printf '%s\n' "$KEY" | "$RUNNER_TEMP/sparkle/bin/sign_update" --ed-key-file - QuotaBar-macos-universal.zip)
+          cat > appcast.xml <<EOF
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>QuotaBar</title><item><title>QuotaBar build $GITHUB_RUN_NUMBER</title><sparkle:version>$GITHUB_RUN_NUMBER</sparkle:version><enclosure url="https://github.com/Xoma163/quota-bar/releases/download/build-$GITHUB_RUN_NUMBER/QuotaBar-macos-universal.zip" type="application/zip" $sig /></item></channel></rss>
+          EOF
+          printf '%s\n' "$KEY" | "$RUNNER_TEMP/sparkle/bin/sign_update" --ed-key-file - appcast.xml
+          python3 - <<'PY' > "$RUNNER_TEMP/sparkle-verify.txt"
+          import plistlib, xml.etree.ElementTree as ET, zipfile
+          with zipfile.ZipFile('QuotaBar-macos-universal.zip') as archive:
+              print(plistlib.loads(archive.read('QuotaBar.app/Contents/Info.plist'))['SUPublicEDKey'])
+          print(ET.parse('appcast.xml').find('.//enclosure').attrib['{http://www.andymatuschak.org/xml-namespaces/sparkle}edSignature'])
+          PY
+          swift - <<'SWIFT'
+          import CryptoKit
+          import Foundation
+          let temp = URL(fileURLWithPath: ProcessInfo.processInfo.environment["RUNNER_TEMP"]!)
+          let fields = try String(contentsOf: temp.appendingPathComponent("sparkle-verify.txt"), encoding: .utf8).split(separator: "\n")
+          let key = try Curve25519.Signing.PublicKey(rawRepresentation: Data(base64Encoded: String(fields[0]))!)
+          let archive = try Data(contentsOf: URL(fileURLWithPath: "QuotaBar-macos-universal.zip"))
+          guard key.isValidSignature(Data(base64Encoded: String(fields[1]))!, for: archive) else { exit(1) }
+          SWIFT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: |
+            QuotaBar-macos-universal.zip
+            appcast.xml
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish release for this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINUX_KEY: ${{ secrets.LINUX_UPDATE_PRIVATE_KEY }}
+          LINUX_PUBLIC: ${{ vars.LINUX_UPDATE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          tag="build-${GITHUB_RUN_NUMBER}"
+          cd assets
+          packages=()
+          for target in windows-{x64,arm64}.exe linux-{x64,arm64}.tar.gz macos-universal.zip; do
+            file="QuotaBar-${tag}-${target}"
+            test -s "QuotaBar-${target}"
+            # Keep numbered downloads and stable names for /releases/latest/download/ links.
+            cp "QuotaBar-${target}" "$file"
+            packages+=("$file" "QuotaBar-${target}")
+          done
+          sha256sum "${packages[@]}" > SHA256SUMS.txt
+          [[ ! -f appcast.xml ]] || packages+=(appcast.xml)
+          if [[ -n "$LINUX_PUBLIC" ]]; then
+            openssl dgst -sha256 -sign <(printf '%s\n' "$LINUX_KEY") -out SHA256SUMS.sig SHA256SUMS.txt
+            openssl dgst -sha256 -verify <(printf '%s\n' "$LINUX_PUBLIC") -signature SHA256SUMS.sig SHA256SUMS.txt
+            packages+=(SHA256SUMS.sig)
+          fi
+          export GH_REPO="$GITHUB_REPOSITORY"
+          if draft=$(gh release view "$tag" --json isDraft --jq '.isDraft'); then
+            if [[ "$draft" == false ]]; then exit 0; fi
+          else
+            gh release create "$tag" --draft --target "$GITHUB_SHA" \
+              --title "QuotaBar build $GITHUB_RUN_NUMBER" --generate-notes
+          fi
+          gh release upload "$tag" "${packages[@]}" SHA256SUMS.txt --clobber
+          gh release edit "$tag" --draft=false

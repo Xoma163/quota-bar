@@ -1,0 +1,12 @@
+/dist/
+/AGENTS.md
+/docs/release-audit.md
+/docs/release-checklist.md
+/build*/
+/package/
+/.idea/
+__pycache__/
+*.alerts.log
+/.zig-cache/
+*.ini
+*.pdb
