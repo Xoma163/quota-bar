@@ -258,8 +258,19 @@ jobs:
           let archive = try Data(contentsOf: URL(fileURLWithPath: "QuotaBar-macos-universal.zip"))
           guard key.isValidSignature(Data(base64Encoded: String(fields[1]))!, for: archive) else { exit(1) }
           SWIFT
-      - name: Build Sparkle's test CLI (not included in the binary distribution)
+      - name: Identify Xcode toolchain
         if: env.PUBLIC != ''
+        id: cli-toolchain
+        run: echo "id=$(xcodebuild -version | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Cache Sparkle test CLI bundle
+        if: env.PUBLIC != ''
+        id: cli-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/cli-build/Build/Products/Release/sparkle.app
+          key: sparkle-cli-v1-2.10.1-${{ runner.os }}-${{ runner.arch }}-${{ steps.cli-toolchain.outputs.id }}
+      - name: Build Sparkle's test CLI (not included in the binary distribution)
+        if: env.PUBLIC != '' && steps.cli-cache.outputs.cache-hit != 'true'
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSL https://codeload.github.com/sparkle-project/Sparkle/tar.gz/refs/tags/2.10.1 -o sparkle-src.tgz
