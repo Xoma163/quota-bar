@@ -10,7 +10,7 @@ key=$root/current/share/quotabar/update.pub
 case ${1:-} in ''|0*|*[!0-9]*) exit 1;; esac
 case $(uname -m) in x86_64) arch=x64;; aarch64) arch=arm64;; *) exit 1;; esac
 tag=build-$1
-file=QuotaBar-$tag-linux-$arch.tar.gz
+file=QuotaBar-linux-$arch.tar.gz
 dest=$root/$tag
 exec 9>"$root/update.lock"
 flock -n 9 || exit 1
@@ -22,6 +22,7 @@ download() { curl --proto '=https' --proto-redir '=https' --fail --location --si
 download SHA256SUMS.txt
 download SHA256SUMS.sig
 openssl dgst -sha256 -verify "$key" -signature SHA256SUMS.sig SHA256SUMS.txt
+[ "$(head -n 1 SHA256SUMS.txt)" = "# $tag" ] || exit 1
 awk -v f="$file" '$2==f && length($1)==64 && $1 !~ /[^0-9a-f]/ {print $1 "  " f; n++} END {exit n!=1}' SHA256SUMS.txt > expected
 download "$file"
 sha256sum --check expected

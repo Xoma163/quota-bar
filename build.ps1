@@ -1,4 +1,4 @@
-param([string]$Zig = 'zig', [switch]$Test, [ValidateSet('native', 'x64', 'arm64')][string]$Arch = 'native')
+param([string]$Zig = 'zig', [switch]$Test, [switch]$BuildTests, [ValidateSet('native', 'x64', 'arm64')][string]$Arch = 'native')
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -20,11 +20,13 @@ try {
     } finally { Pop-Location }
     & $Zig c++ @flags @sources -municode '-Wl,--subsystem,windows' "$out/generated/settings.res" app.manifest -luser32 -lgdi32 -ladvapi32 -lshell32 -lwinhttp -lcomctl32 -lsensapi -ldwmapi -luxtheme @platformLibs -o "$out/QuotaBar.exe"
     if ($LASTEXITCODE -ne 0) { throw 'QuotaBar build failed.' }
-    if ($Test) {
+    if ($Test -or $BuildTests) {
         & $Zig c++ @flags src/quota.cpp src/providers/codex/usage.cpp tests/quota_test.cpp -o "$out/quota_test.exe"
         if ($LASTEXITCODE -ne 0) { throw 'Test build failed.' }
         & $Zig c++ @flags src/account.cpp src/providers/codex/provider.cpp src/providers/codex/usage.cpp src/quota.cpp src/http_common.cpp tests/logout_test.cpp -o "$out/logout_test.exe"
         if ($LASTEXITCODE -ne 0) { throw 'Logout test build failed.' }
+    }
+    if ($Test) {
         $hostArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
         if ($Arch -eq 'native' -or $Arch -eq $hostArch) {
             & "./$out/quota_test.exe"

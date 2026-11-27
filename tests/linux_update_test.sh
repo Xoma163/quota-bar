@@ -14,9 +14,9 @@ openssl genrsa -out "$HOME/key" 2048 2>/dev/null
 openssl pkey -in "$HOME/key" -pubout -out "$initial/share/quotabar/update.pub"
 case $(uname -m) in x86_64) arch=x64;; aarch64) arch=arm64;; *) exit 77;; esac
 cd "$FIXTURES"
-file=QuotaBar-build-2-linux-$arch.tar.gz
+file=QuotaBar-linux-$arch.tar.gz
 tar czf "$file" -C "$initial" .
-sha256sum "$file" > SHA256SUMS.txt
+{ echo '# build-2'; sha256sum "$file"; } > SHA256SUMS.txt
 openssl dgst -sha256 -sign "$HOME/key" -out SHA256SUMS.sig SHA256SUMS.txt
 cat > "$HOME/mock/curl" <<'EOF'
 #!/bin/sh

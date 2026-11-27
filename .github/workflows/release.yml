@@ -29,13 +29,32 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
-      - name: Build and test
+      - uses: actions/cache@v4
+        with:
+          path: ~/zig-cache
+          key: zig-0.14.1-${{ matrix.runner }}-${{ matrix.arch }}-${{ github.sha }}
+          restore-keys: zig-0.14.1-${{ matrix.runner }}-${{ matrix.arch }}-
+      - name: Install Zig
         shell: pwsh
         run: |
           python -m pip install --only-binary=:all: --no-deps ziglang==0.14.1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $zig = python -c "import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).with_name('zig.exe'))"
-          ./build.ps1 -Zig $zig -Arch ${{ matrix.arch }} -Test
+          "QB_ZIG=$zig" >> $env:GITHUB_ENV
+          "ZIG_GLOBAL_CACHE_DIR=$HOME/zig-cache" >> $env:GITHUB_ENV
+      - name: Compile widget and tests
+        shell: pwsh
+        run: ./build.ps1 -Zig $env:QB_ZIG -Arch ${{ matrix.arch }} -BuildTests
+      - name: Run native tests
+        shell: pwsh
+        run: |
+          foreach ($name in 'quota_test','logout_test') {
+            & "./dist/windows-${{ matrix.arch }}/$name.exe"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Package Windows executable
+        shell: pwsh
+        run: |
           Copy-Item dist/windows-${{ matrix.arch }}/QuotaBar.exe QuotaBar-windows-${{ matrix.arch }}.exe
       - uses: actions/upload-artifact@v4
         with:
@@ -44,6 +63,9 @@ jobs:
           if-no-files-found: error
 
   linux:
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 200M
     strategy:
       matrix:
         include:
@@ -57,8 +79,13 @@ jobs:
       - name: Install development libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libsecret-1-dev libcurl4-openssl-dev xvfb xauth x11-utils dbus-daemon
-      - name: Build, test and package
+          sudo apt-get install -y ccache libgtk-3-dev libsecret-1-dev libcurl4-openssl-dev xvfb xauth x11-utils dbus-daemon
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.runner }}-${{ matrix.arch }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.runner }}-${{ matrix.arch }}-
+      - name: Configure Linux build
         env:
           PEM: ${{ vars.LINUX_UPDATE_PUBLIC_KEY }}
         run: |
@@ -68,11 +95,17 @@ jobs:
             openssl pkey -pubin -in "$RUNNER_TEMP/update.pub" -noout
             args+=("-DQUOTABAR_UPDATE_PUBLIC_KEY=$RUNNER_TEMP/update.pub")
           fi
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "${args[@]}"
-          cmake --build build --parallel
-          ctest --test-dir build --output-on-failure
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache "${args[@]}"
+      - name: Compile Linux widget and tests
+        run: cmake --build build --parallel && ccache --show-stats
+      - name: Run unit and integration tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Test settings window and updater
+        run: |
           dbus-run-session -- xvfb-run -a python3 tests/gtk_window_smoke.py build/codex-quota-bar
           sh tests/linux_update_test.sh "$PWD/ports/linux/update-user.sh"
+      - name: Package Linux archive
+        run: |
           cmake --install build --prefix "$PWD/package" --strip
           tar -czf QuotaBar-linux-${{ matrix.arch }}.tar.gz -C package .
       - uses: actions/upload-artifact@v4
@@ -83,13 +116,22 @@ jobs:
 
   macos:
     runs-on: macos-15
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 200M
+      PUBLIC: ${{ inputs.signed && vars.SPARKLE_PUBLIC_KEY || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build universal app, test and package
-        env:
-          PUBLIC: ${{ inputs.signed && vars.SPARKLE_PUBLIC_KEY || '' }}
+      - name: Install compiler cache
+        run: command -v ccache || brew install ccache
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-macos-15-universal-${{ github.sha }}
+          restore-keys: ccache-macos-15-universal-
+      - name: Configure universal app
         run: |
           args=()
           if [[ -n "$PUBLIC" ]]; then
@@ -99,10 +141,14 @@ jobs:
             tar xf sparkle.tar.xz -C "$RUNNER_TEMP/sparkle"
             args+=("-DQUOTABAR_SPARKLE_DIR=$RUNNER_TEMP/sparkle")
           fi
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "${args[@]}" \
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache "${args[@]}" \
             '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_OSX_SYSROOT=macosx
-          cmake --build build --parallel
-          ctest --test-dir build --output-on-failure
+      - name: Compile universal app and tests
+        run: cmake --build build --parallel && ccache --show-stats
+      - name: Run macOS tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Assemble and verify app bundle
+        run: |
           cmake --install build --prefix "$PWD/package"
           app=package/QuotaBar.app
           plist="$app/Contents/Info.plist"
@@ -225,13 +271,11 @@ jobs:
           cd assets
           packages=()
           for target in windows-{x64,arm64}.exe linux-{x64,arm64}.tar.gz macos-universal.zip; do
-            file="QuotaBar-${tag}-${target}"
-            test -s "QuotaBar-${target}"
-            # Keep numbered downloads and stable names for /releases/latest/download/ links.
-            cp "QuotaBar-${target}" "$file"
-            packages+=("$file" "QuotaBar-${target}")
+            file="QuotaBar-${target}"
+            test -s "$file"
+            packages+=("$file")
           done
-          sha256sum "${packages[@]}" > SHA256SUMS.txt
+          { printf '# %s\n' "$tag"; sha256sum "${packages[@]}"; } > SHA256SUMS.txt
           [[ ! -f appcast.xml ]] || packages+=(appcast.xml)
           if [[ -n "$LINUX_PUBLIC" ]]; then
             openssl dgst -sha256 -sign <(printf '%s\n' "$LINUX_KEY") -out SHA256SUMS.sig SHA256SUMS.txt
