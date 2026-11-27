@@ -7,7 +7,6 @@
   "sections": [
     {"id":"CONNECTION","label":["Connection","Подключение"],"rows":[
       [{"id":"SERVER","type":"choice","label":["Server","Сервер"]}],
-      [{"id":"ROUTE_TYPE","type":"choice","label":["Connection type","Тип подключения"]}],
       [{"id":"ROUTE_ADDRESS","type":"edit","label":["Address","Адрес"]}],
       [{"id":"ROUTE_TEST","type":"button","label":["Test connection","Проверить связь"]},{"id":"ROUTE_SAVE","type":"button","label":["Apply","Применить"]}]
     ]},

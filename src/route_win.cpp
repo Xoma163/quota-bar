@@ -24,7 +24,9 @@ route::Config load() {
     for(unsigned i=0;i<n;++i){if(buf[i]>127) throw std::runtime_error("Invalid address");value+=char(buf[i]);}
     auto split=value.find(' ');
     route::Config c{value.substr(0,split),split==value.npos?"":value.substr(split+1)};
-    route::parse(c);active=c;return c;
+    if(c.mode=="proxy") c.address.clear(); // Legacy config: block requests until the user chooses a server.
+    else route::parse(c);
+    active=c;return c;
 }
 void save(const route::Config& c) {
     route::parse(c);

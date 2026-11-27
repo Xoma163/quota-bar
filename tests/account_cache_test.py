@@ -37,5 +37,7 @@ with tempfile.TemporaryDirectory() as home:
     assert route('route-save=api|http://insecure.example')['routeMode']=='official'
     assert route('route-save='+draft)['routeAddress']=='https://gateway.example'
     assert route('refresh')['routeMode']=='api'
-    assert route('route-save=proxy|http://localhost:3128')['routeMode']=='proxy'
+    assert route('route-save=proxy|http://localhost:3128')['routeMode']=='api'
+    (folder/'connection.json').write_text(json.dumps(dict(mode='proxy',address='http://localhost:3128')))
+    assert route('peek')['routeAddress']==''
     assert route('route-save=official|')['routeAddress']==''

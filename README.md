@@ -20,7 +20,7 @@ If macOS won’t open QuotaBar, see the [Mac first-launch guide](ports/macos/INS
 
 ## Menu and settings
 
-In OpenAI Codex → Connection, choose the official server, a compatible HTTPS API server, or an HTTP proxy. Testing the connection sends no token. Sign out before changing the connection. This setting does not affect your browser or GitHub updates.
+In OpenAI Codex → Connection, choose the official server or enter a compatible HTTPS API server address. Testing the connection sends no token. Sign out before changing servers. This setting does not affect your browser or GitHub updates.
 
 In General → Check for updates, Windows offers to download the build and restart the widget. macOS builds with Sparkle and signed per-user Linux installations can also install updates. Use the package manager for system packages. To uninstall, open General → Danger Zone.
 

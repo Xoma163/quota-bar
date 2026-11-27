@@ -18,8 +18,8 @@ const wchar_t* routeText(HWND w, const wchar_t* ru, const wchar_t* en) {
     return GetPropW(w,L"QuotaBar.Russian") ? ru : en;
 }
 void invalidAddress(HWND w) {
-    MessageBoxW(w,routeText(w,L"Неверный адрес. Для API нужен адрес https://, для HTTP-прокси — http://. Используйте только символы ASCII.",
-                              L"Invalid address. Use https:// for an API server or http:// for an HTTP proxy. Use ASCII characters only."),L"QuotaBar",MB_ICONWARNING);
+    MessageBoxW(w,routeText(w,L"Неверный адрес API-сервера. Укажите адрес с https:// и используйте только символы ASCII.",
+                              L"Invalid API server address. Use an https:// URL with ASCII characters only."),L"QuotaBar",MB_ICONWARNING);
 }
 constexpr COLORREF darkBg=RGB(32,32,32), darkControl=RGB(48,48,48), darkText=RGB(242,242,242);
 // Keep native hit testing, keyboard handling and accessibility. Only replace the
@@ -158,12 +158,11 @@ void Preferences::applyMenuTheme() {
 
 void Preferences::enableRoute(HWND w) {
     // Disable the inputs, not their captions: Win32 embosses disabled static text.
-    for(int id : {IDC_ROUTE_TYPE,IDC_ROUTE_ADDRESS,IDC_ROUTE_TEST})
+    for(int id : {IDC_ROUTE_ADDRESS,IDC_ROUTE_TEST})
         EnableWindow(GetDlgItem(w,id),custom_ && !testing_);
-    for(int id : {IDC_ROUTE_TYPE_LABEL,IDC_ROUTE_ADDRESS_LABEL})
-        InvalidateRect(GetDlgItem(w,id),nullptr,TRUE);
+    InvalidateRect(GetDlgItem(w,IDC_ROUTE_ADDRESS_LABEL),nullptr,TRUE);
     EnableWindow(GetDlgItem(w,IDC_SERVER),!testing_);
-    EnableWindow(GetDlgItem(w,IDC_ROUTE_SAVE),canSave_ && !testing_);
+    EnableWindow(GetDlgItem(w,IDC_ROUTE_SAVE),!busy_ && !testing_);
 }
 
 INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
@@ -184,7 +183,7 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
     auto self = reinterpret_cast<Preferences*>(GetWindowLongPtrW(w, DWLP_USER));
     if (msg == WM_NCDESTROY && self) {
         self->window_ = nullptr;
-        self->routeLoaded_ = self->testing_ = self->canSave_ = false;
+        self->routeLoaded_ = self->testing_ = false;
     }
     if(msg == routeResult && self && self->testing_ && wp == self->testId_) {
         self->testing_=false;
@@ -205,7 +204,7 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         SetDCBrushColor(dc,input?darkControl:darkBg); SetBkColor(dc,input?darkControl:darkBg); SetTextColor(dc,darkText);
         if(msg==WM_CTLCOLORSTATIC && self && (!self->custom_ || self->testing_)) {
             int id=GetDlgCtrlID(reinterpret_cast<HWND>(lp));
-            if(id==IDC_ROUTE_TYPE_LABEL || id==IDC_ROUTE_ADDRESS_LABEL) SetTextColor(dc,RGB(176,176,176));
+            if(id==IDC_ROUTE_ADDRESS_LABEL) SetTextColor(dc,RGB(176,176,176));
         }
         return reinterpret_cast<INT_PTR>(GetStockObject(DC_BRUSH));
     }
@@ -234,10 +233,9 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
     if (HIWORD(wp) == CBN_SELCHANGE) {
         HWND box = reinterpret_cast<HWND>(lp);
         auto index = SendMessageW(box, CB_GETCURSEL, 0, 0);
-        if(self && (LOWORD(wp)==IDC_SERVER || LOWORD(wp)==IDC_ROUTE_TYPE)) {
+        if(self && LOWORD(wp)==IDC_SERVER) {
             if(index!=CB_ERR) {
-                bool second=SendMessageW(box,CB_GETITEMDATA,index,0)==1;
-                if(LOWORD(wp)==IDC_SERVER) self->custom_=second; else self->proxy_=second;
+                self->custom_=SendMessageW(box,CB_GETITEMDATA,index,0)==1;
                 self->enableRoute(w);
             }
             return TRUE;
@@ -252,10 +250,14 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         case IDC_ROUTE_TEST:
         case IDC_ROUTE_SAVE: {
             const bool test=LOWORD(wp)==IDC_ROUTE_TEST;
-            if(!self || !self->routeLoaded_ || self->testing_ || (test ? !self->custom_ : !self->canSave_)) return TRUE;
+            if(!self || !self->routeLoaded_ || self->testing_ || (test ? !self->custom_ : self->busy_)) return TRUE;
+            if(!test && self->signedIn_) {
+                MessageBoxW(w,routeText(w,L"Чтобы изменить сервер, сначала выйдите из аккаунта.",L"Sign out before changing the server."),L"QuotaBar",MB_ICONINFORMATION);
+                return TRUE;
+            }
             route::Config draft;
             if(self->custom_) {
-                draft.mode=self->proxy_ ? "proxy" : "api";
+                draft.mode="api";
                 HWND edit=GetDlgItem(w,IDC_ROUTE_ADDRESS);
                 std::wstring address(GetWindowTextLengthW(edit)+1,0);
                 address.resize(GetWindowTextW(edit,address.data(),static_cast<int>(address.size())));
@@ -283,7 +285,7 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
             if(draft.mode=="api") {
                 std::wstring warning=routeText(w,L"Токены входа, выданные через этот сервер, будут отправляться на него. Вы доверяете этому серверу?",L"Login tokens issued through this server will be sent to it. Do you trust this server?");
                 warning+=L"\n\n"+wideText(draft.address.c_str());
-                if(MessageBoxW(w,warning.c_str(),L"QuotaBar",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES || self->window_!=w || !self->canSave_) return TRUE;
+                if(MessageBoxW(w,warning.c_str(),L"QuotaBar",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES || self->window_!=w || self->busy_ || self->signedIn_) return TRUE;
             }
             try { routewin::save(draft); }
             catch(const std::exception&) { MessageBoxW(w,routeText(w,L"Не удалось сохранить настройки подключения.",L"Could not save connection settings."),L"QuotaBar",MB_ICONERROR); }
@@ -339,13 +341,11 @@ void Preferences::sync(const menu::State& s) {
         try { saved=routewin::load(); } catch(const std::exception&) { invalidAddress(window_); }
         if(!window_) return;
         custom_=saved.mode!="official";
-        proxy_=saved.mode=="proxy";
-        set(IDC_ROUTE_ADDRESS,wideText(saved.address.c_str()));
+        set(IDC_ROUTE_ADDRESS,saved.mode=="api" ? wideText(saved.address.c_str()) : L"");
     }
     choices(ctl(IDC_SERVER),{{0,tr(L"Официальный",L"Official")},{1,tr(L"Свой",L"Custom")}},custom_);
-    choices(ctl(IDC_ROUTE_TYPE),{{0,tr(L"API-сервер",L"API server")},{1,tr(L"HTTP-прокси",L"HTTP proxy")}},proxy_);
-    canSave_=!s.busy && (!s.signedIn || s.demo);
-    if(s.signedIn && !s.demo) set(IDC_ROUTE_SAVE,tr(L"Сначала выйдите",L"Sign out first"));
+    busy_=s.busy;
+    signedIn_=s.signedIn && !s.demo;
     if(testing_) set(IDC_ROUTE_TEST,tr(L"Проверка…",L"Testing…"));
     enableRoute(window_);
     const auto& email = s.limits.email;

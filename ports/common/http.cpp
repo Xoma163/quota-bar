@@ -31,10 +31,6 @@ Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& h
         const auto endpoint = route::parse(config);
         if (config.mode == "api") {
             destination = endpoint.host + ":" + std::to_string(endpoint.port) + endpoint.prefix;
-        } else if (config.mode == "proxy") {
-            const auto proxy = "http://" + endpoint.host + ":" + std::to_string(endpoint.port);
-            set(CURLOPT_PROXY, proxy.c_str());
-            set(CURLOPT_NOPROXY, "");
         }
     }
     const auto url = "https://" + destination + ascii(path);

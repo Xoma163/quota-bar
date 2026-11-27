@@ -90,7 +90,9 @@ void loadRoute(const fs::path& dir) {
     auto obj=readState(path);
     if(!obj.at("mode").is<std::string>() || !obj.at("address").is<std::string>()) throw std::runtime_error("Invalid connection settings");
     route::Config c{obj.at("mode").get<std::string>(),obj.at("address").get<std::string>()};
-    route::parse(c); routeposix::active=c;
+    if(c.mode=="proxy") c.address.clear(); // Do not reinterpret a legacy proxy or silently connect directly.
+    else route::parse(c);
+    routeposix::active=c;
 }
 
 void record(Object& state, const quota::Snapshot& snapshot, std::time_t now) {

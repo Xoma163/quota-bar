@@ -18,7 +18,8 @@ void check(bool condition, const char* message) {
 int main() {
     auto api=route::parse({"api","https://gateway.example:8443/codex/"});
     check(api.host=="gateway.example" && api.port==8443 && api.prefix=="/codex", "gateway path mapping");
-    check(route::parse({"proxy","http://localhost:8080"}).port==8080,"proxy port");
+    bool obsolete=false; try{route::parse({"proxy","https://localhost"});}catch(const std::exception&){obsolete=true;}
+    check(obsolete,"obsolete proxy must not become an API route");
     for(auto url:{"http://gw","https://user:secret@gw","https://gw?token=x","https://gw:0","https://gw/a/../b","https://gw\r\n"}) {
         bool rejected=false; try{route::parse({"api",url});}catch(const std::exception&){rejected=true;}
         check(rejected,"unsafe route accepted");

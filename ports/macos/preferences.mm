@@ -10,7 +10,7 @@
     NSWindow* _window;
     NSArray* _fields;
     NSTabView* _tabs;
-    NSPopUpButton *_server, *_routeType;
+    NSPopUpButton* _server;
     NSTextField* _address;
     NSButton *_test, *_save;
     BOOL _busy, _signedIn, _ru;
@@ -27,16 +27,21 @@
 - (void)enableRoute {
     BOOL custom=_server.indexOfSelectedItem==1;
     _server.enabled=!_busy;
-    _routeType.enabled=_address.enabled=_test.enabled=custom && !_busy;
-    _save.enabled=!_busy && !_signedIn;
+    _address.enabled=_test.enabled=custom && !_busy;
+    _save.enabled=!_busy;
 }
 - (void)action:(NSControl*)sender {
-    if(sender==_server || sender==_routeType) { [self enableRoute]; return; }
+    if(sender==_server) { [self enableRoute]; return; }
     if(sender==_address) return;
     if(sender==_test || sender==_save) {
         if(!sender.enabled || !self.command) return;
         BOOL test=sender==_test, custom=_server.indexOfSelectedItem==1;
-        NSString* mode=custom ? (_routeType.indexOfSelectedItem==1 ? @"proxy" : @"api") : @"official";
+        if(!test && _signedIn) {
+            NSAlert* alert=[NSAlert new];
+            alert.messageText=_ru ? @"Сначала выйдите из аккаунта, чтобы сменить сервер." : @"Sign out before changing servers.";
+            [alert runModal]; return;
+        }
+        NSString* mode=custom ? @"api" : @"official";
         NSString* address=custom ? _address.stringValue : @"";
         if ([address rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"@?#|\r\n"]].location!=NSNotFound) {
             NSAlert* alert=[NSAlert new];
@@ -50,7 +55,7 @@
             alert.informativeText=[NSString stringWithFormat:@"%@\n\n%@",warning,address];
             [alert addButtonWithTitle:_ru ? @"Отмена" : @"Cancel"];
             [alert addButtonWithTitle:_ru ? @"Применить" : @"Apply"];
-            if([alert runModal]!=NSAlertSecondButtonReturn || !_save.enabled) return;
+            if([alert runModal]!=NSAlertSecondButtonReturn || !_save.enabled || _signedIn) return;
         }
         self.command([NSString stringWithFormat:@"route-%@=%@|%@",test ? @"test" : @"save",mode,address]);
         return;
@@ -68,10 +73,9 @@
     if([_fields isEqual:fields]) { [self enableRoute]; return; }
     NSString* mode=model[@"routeMode"];
     BOOL custom=_server ? _server.indexOfSelectedItem==1 : ([mode isEqual:@"api"] || [mode isEqual:@"proxy"]);
-    BOOL proxy=_routeType ? _routeType.indexOfSelectedItem==1 : [mode isEqual:@"proxy"];
     NSText* editor=_address.currentEditor;
     NSRange selection=editor ? editor.selectedRange : NSMakeRange(NSNotFound,0);
-    NSString* address=editor.string ?: _address.stringValue ?: model[@"routeAddress"] ?: @"";
+    NSString* address=editor.string ?: _address.stringValue ?: ([mode isEqual:@"api"] ? model[@"routeAddress"] : nil) ?: @"";
     _fields=fields; _window.title=model[@"title"];
     NSString* selected=_tabs.selectedTabViewItem.identifier;
     _tabs=[[NSTabView alloc] initWithFrame:NSMakeRect(0,0,424,360)];
@@ -98,17 +102,17 @@
             if([key isEqual:@"SERVER"]) {
                 _server=box; [box addItemsWithTitles:_ru ? @[@"Официальный",@"Другой"] : @[@"Official",@"Custom"]];
                 [box selectItemAtIndex:custom ? 1 : 0];
-            } else if([key isEqual:@"ROUTE_TYPE"]) {
-                _routeType=box; [box addItemsWithTitles:_ru ? @[@"API-сервер",@"HTTP-прокси"] : @[@"API server",@"HTTP proxy"]];
-                [box selectItemAtIndex:proxy ? 1 : 0];
             } else for(NSDictionary* opt in f[@"options"]) {
                 [box addItemWithTitle:opt[@"text"]]; box.lastItem.representedObject=opt[@"command"];
                 if([opt[@"command"] isEqual:f[@"value"]]) [box selectItem:box.lastItem];
             }
             c=box;
         } else if([key isEqual:@"ROUTE_ADDRESS"]) {
-            auto label=[NSTextField labelWithString:caption]; label.frame=NSMakeRect(12,y+2,164,21); [page addSubview:label];
-            _address=[[NSTextField alloc] initWithFrame:NSMakeRect(180,y,205,23)]; _address.stringValue=address; c=_address;
+            auto label=[NSTextField labelWithString:caption]; label.frame=NSMakeRect(12,y+2,372,21); [page addSubview:label]; y+=23;
+            _address=[[NSTextField alloc] initWithFrame:NSMakeRect(12,y,372,46)];
+            [_address.cell setUsesSingleLineMode:NO]; [_address.cell setScrollable:NO]; [_address.cell setWraps:YES];
+            _address.lineBreakMode=NSLineBreakByCharWrapping; y+=23;
+            _address.stringValue=address; c=_address;
         } else if([k isEqual:@"value"]) {
             auto text=[NSTextField labelWithString:caption]; text.frame=NSMakeRect(12,y,372,23);
             text.lineBreakMode=NSLineBreakByTruncatingTail; text.toolTip=caption; [page addSubview:text]; continue;

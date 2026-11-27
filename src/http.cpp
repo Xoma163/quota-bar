@@ -15,7 +15,7 @@ Handle checked(HINTERNET handle) {
 
 Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& headers,
                  const std::string& body, std::size_t limit, bool release, const route::Config* draft = nullptr) {
-    std::wstring destination = host, target = path, proxy;
+    std::wstring destination = host, target = path;
     INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT;
     DWORD access = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
     if (destination == L"auth.openai.com" || destination == L"chatgpt.com") {
@@ -25,13 +25,9 @@ Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& h
             destination.assign(endpoint.host.begin(), endpoint.host.end());
             port = endpoint.port;
             target.insert(0, std::wstring(endpoint.prefix.begin(), endpoint.prefix.end()));
-        } else if (config.mode == "proxy") {
-            access = WINHTTP_ACCESS_TYPE_NAMED_PROXY;
-            proxy.assign(endpoint.host.begin(), endpoint.host.end());
-            proxy += L":" + std::to_wstring(endpoint.port);
         }
     }
-    auto session = checked(WinHttpOpen(L"QuotaBar/0.1", access, proxy.empty() ? nullptr : proxy.c_str(), nullptr, 0));
+    auto session = checked(WinHttpOpen(L"QuotaBar/0.1", access, nullptr, nullptr, 0));
     if (!WinHttpSetTimeouts(session.get(), 8000, 8000, 10000, 15000) && release)
         throw std::runtime_error("Network error");
     auto connection = checked(WinHttpConnect(session.get(), destination.c_str(), port, 0));
