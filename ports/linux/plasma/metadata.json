@@ -6,7 +6,7 @@
     "Description": "Remaining Codex quota and time until reset",
     "Icon": "org.codexquotabar.panel",
     "Version": "0.2.0",
-    "License": "Apache 2.0 with Commons Clause 1.0"
+    "License": "WTFPL"
   },
   "X-Plasma-API-Minimum-Version": "6.0"
 }

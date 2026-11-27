@@ -7,6 +7,16 @@ English · [Русский](INSTALL.ru.md)
 
 ## If macOS cannot verify the developer
 
-A build without Apple notarization can trigger this warning. If you downloaded the official release and trust it, try opening the app once. Then open **System Settings → Privacy & Security**, find the message about QuotaBar, choose **Open Anyway**, and confirm. On macOS Monterey, use **System Preferences → Security & Privacy → General**.
+**From Terminal.** If you trust the downloaded release and have moved the app to **Applications**, run this without `sudo`:
 
-Do not disable Gatekeeper. If macOS says the app contains malware or is damaged, do not override that warning. Delete the copy and download the archive again. On a managed Mac, contact your administrator if policy blocks the app.
+```sh
+xattr -d com.apple.quarantine /Applications/QuotaBar.app && open /Applications/QuotaBar.app
+```
+
+This removes the quarantine attribute from `QuotaBar.app` only and opens the app. If macOS denies permission, use the settings option below instead of adding `sudo`. If the attribute is already absent, run `open /Applications/QuotaBar.app` instead.
+
+**From Settings.** Try opening the app once. Then open **System Settings → Privacy & Security**, find the message about QuotaBar, choose **Open Anyway**, and confirm. On macOS Monterey, use **System Preferences → Security & Privacy → General**.
+
+![macOS warning for QuotaBar with the Open Anyway button](../../docs/screenshots/macos-gatekeeper.png)
+
+This does not verify the app’s safety. Do not disable Gatekeeper. If macOS says the app contains malware or is damaged, do not override that warning. Delete the copy and download the archive again. On a managed Mac, contact your administrator if policy blocks the app.

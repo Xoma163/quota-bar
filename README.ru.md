@@ -20,10 +20,28 @@ QuotaBar показывает недельный и пятичасовой ли�
 
 ## Меню и настройки
 
+<details>
+<summary>Windows</summary>
+
 ![Меню QuotaBar](docs/screenshots/windows-menu.png)
 
 | Общие | OpenAI Codex |
 | --- | --- |
 | ![Настройки индикатора](docs/screenshots/windows-general.png) | ![Настройки лимитов](docs/screenshots/windows-codex.png) |
 
-Лицензия: [Apache 2.0 с Commons Clause 1.0](LICENSE). Пользоваться на работе можно.
+</details>
+
+<details>
+<summary>macOS</summary>
+
+![Меню QuotaBar в строке меню macOS](docs/screenshots/macos-menu.png)
+
+| Общие | OpenAI Codex |
+| --- | --- |
+| ![Настройки индикатора в macOS](docs/screenshots/macos-general.png) | ![Настройки лимитов в macOS](docs/screenshots/macos-codex.png) |
+
+</details>
+
+QuotaBar — независимый проект, не связанный с OpenAI.
+
+Лицензия QuotaBar — [WTFPL v2](LICENSE). Сторонние компоненты сохраняют свои лицензии.

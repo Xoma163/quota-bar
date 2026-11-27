@@ -20,10 +20,28 @@ If macOS won’t open QuotaBar, see the [Mac first-launch guide](ports/macos/INS
 
 ## Menu and settings
 
+<details>
+<summary>Windows</summary>
+
 ![QuotaBar menu](docs/screenshots/windows-menu.png)
 
 | General | OpenAI Codex |
 | --- | --- |
 | ![Indicator settings](docs/screenshots/windows-general.png) | ![Quota settings](docs/screenshots/windows-codex.png) |
 
-License: [Apache 2.0 with Commons Clause 1.0](LICENSE). Workplace use is permitted.
+</details>
+
+<details>
+<summary>macOS</summary>
+
+![QuotaBar menu in the macOS menu bar](docs/screenshots/macos-menu.png)
+
+| General | OpenAI Codex |
+| --- | --- |
+| ![Indicator settings on macOS](docs/screenshots/macos-general.png) | ![Quota settings on macOS](docs/screenshots/macos-codex.png) |
+
+</details>
+
+QuotaBar is an independent project and is not affiliated with OpenAI.
+
+QuotaBar is licensed under the [WTFPL v2](LICENSE). Third-party components retain their own licenses.
