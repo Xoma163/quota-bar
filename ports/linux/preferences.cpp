@@ -8,6 +8,9 @@ struct Window {
     GtkWidget *window{}, *body{};
     std::string executable = std::filesystem::read_symlink("/proc/self/exe").string();
     bool busy{}, russian{};
+    bool routeReady{}, custom{}, signedIn{}, modelBusy{};
+    std::string routeType="api", routeAddress;
+    GtkWidget *type{}, *address{}, *test{};
     guint retry{};
 };
 using V = picojson::value;
@@ -21,6 +24,14 @@ void click(GtkWidget* widget, gpointer data) {
 }
 void render(Window* ui,const V& model) {
     ui->russian=model.get("russian").get<bool>();
+    ui->signedIn=model.get("signedIn")!=V(false);
+    ui->modelBusy=model.get("busy")==V(true);
+    if(!ui->routeReady && model.get("routeMode").is<std::string>() && model.get("routeAddress").is<std::string>()) {
+        const auto& mode=string(model,"routeMode");
+        ui->custom=mode=="api" || mode=="proxy";
+        ui->routeType=mode=="proxy"?"proxy":"api";
+        ui->routeAddress=string(model,"routeAddress"); ui->routeReady=true;
+    }
     auto settings=gtk_settings_get_default();
     auto theme=string(model,"THEME");
     if(theme=="system") {
@@ -30,6 +41,7 @@ void render(Window* ui,const V& model) {
     gtk_window_set_title(GTK_WINDOW(ui->window),string(model,"title").c_str());
     int selected=ui->body ? gtk_notebook_get_current_page(GTK_NOTEBOOK(ui->body)) : 0;
     if(ui->body) gtk_widget_destroy(ui->body);
+    ui->type=ui->address=ui->test=nullptr;
     ui->body=gtk_notebook_new();
     gtk_container_set_border_width(GTK_CONTAINER(ui->body),8);
     gtk_container_add(GTK_CONTAINER(ui->window),ui->body);
@@ -50,22 +62,51 @@ void render(Window* ui,const V& model) {
         int index=static_cast<int>(f.get("row").get<double>());
         if(index!=previous) { row=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,5); gtk_box_pack_start(GTK_BOX(section),row,FALSE,FALSE,0); previous=index; }
         GtkWidget* item=nullptr;
-        if(kind=="choice") {
+        const auto& id=string(f,"id"); bool enabled=f.get("enabled").get<bool>();
+        if(kind=="choice" || (id=="ROUTE_ADDRESS" && kind=="edit")) {
             auto label=gtk_label_new(caption); gtk_label_set_xalign(GTK_LABEL(label),0); gtk_widget_set_size_request(label,160,-1);
-            gtk_box_pack_start(GTK_BOX(row),label,FALSE,FALSE,0); item=gtk_combo_box_text_new();
-            for(const auto& opt:f.get("options").get<picojson::array>())
-                gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(item),string(opt,"command").c_str(),string(opt,"text").c_str());
-            gtk_combo_box_set_active_id(GTK_COMBO_BOX(item),string(f,"value").c_str());
-            g_signal_connect(item,"changed",G_CALLBACK(click),ui);
+            gtk_box_pack_start(GTK_BOX(row),label,FALSE,FALSE,0);
+            if(id=="ROUTE_ADDRESS") {
+                ui->address=item=gtk_entry_new(); gtk_entry_set_text(GTK_ENTRY(item),ui->routeAddress.c_str());
+                g_signal_connect(item,"changed",G_CALLBACK(+[](GtkEntry* entry,Window* ui){ui->routeAddress=gtk_entry_get_text(entry);}),ui);
+            } else {
+                item=gtk_combo_box_text_new(); auto combo=GTK_COMBO_BOX_TEXT(item);
+                if(id=="SERVER" || id=="ROUTE_TYPE") {
+                    bool server=id=="SERVER", ru=ui->russian;
+                    if(!server) ui->type=item;
+                     gtk_combo_box_text_append(combo,server?"official":"api",server?(ru?"Официальный":"Official"):(ru?"API-сервер":"API server"));
+                     gtk_combo_box_text_append(combo,server?"custom":"proxy",server?(ru?"Другой":"Custom"):(ru?"HTTP-прокси":"HTTP proxy"));
+                    gtk_combo_box_set_active_id(GTK_COMBO_BOX(item),server?(ui->custom?"custom":"official"):ui->routeType.c_str());
+                    g_signal_connect(item,"changed",G_CALLBACK(+[](GtkComboBox* box,Window* ui){
+                        auto value=gtk_combo_box_get_active_id(box); if(!value) return;
+                        if(GTK_WIDGET(box)==ui->type) ui->routeType=value;
+                        else {
+                            ui->custom=std::string_view(value)=="custom";
+                            auto enabled=ui->custom && !ui->modelBusy;
+                            if(ui->type) gtk_widget_set_sensitive(ui->type,enabled);
+                            if(ui->address) gtk_widget_set_sensitive(ui->address,enabled);
+                            if(ui->test) gtk_widget_set_sensitive(ui->test,enabled);
+                        }
+                    }),ui);
+                } else {
+                    for(const auto& opt:f.get("options").get<picojson::array>())
+                        gtk_combo_box_text_append(combo,string(opt,"command").c_str(),string(opt,"text").c_str());
+                    gtk_combo_box_set_active_id(GTK_COMBO_BOX(item),string(f,"value").c_str());
+                    g_signal_connect(item,"changed",G_CALLBACK(click),ui);
+                }
+            }
         } else if(kind=="value") {
             item=gtk_label_new(caption); gtk_label_set_xalign(GTK_LABEL(item),0); gtk_label_set_ellipsize(GTK_LABEL(item),PANGO_ELLIPSIZE_END);
         } else {
             item=kind=="toggle"?gtk_check_button_new_with_label(caption):gtk_button_new_with_label(caption);
             if(kind=="toggle") gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(item),string(f,"value")=="1");
-            g_object_set_data_full(G_OBJECT(item),"command",g_strdup(string(f,"command").c_str()),g_free);
+            if(id=="ROUTE_TEST") ui->test=item;
+            g_object_set_data_full(G_OBJECT(item),"command",g_strdup(id=="ROUTE_TEST"?"route-test":id=="ROUTE_SAVE"?"route-save":string(f,"command").c_str()),g_free);
             g_signal_connect(item,"clicked",G_CALLBACK(click),ui);
         }
-        gtk_widget_set_sensitive(item,f.get("enabled").get<bool>());
+        if(id=="ROUTE_TYPE" || id=="ROUTE_ADDRESS" || id=="ROUTE_TEST") enabled=ui->custom && !ui->modelBusy;
+        if(id=="ROUTE_SAVE") enabled=!ui->signedIn && !ui->modelBusy;
+        gtk_widget_set_sensitive(item,enabled);
         gtk_box_pack_start(GTK_BOX(row),item,TRUE,TRUE,0);
     }
     gtk_widget_show_all(ui->window);
@@ -77,6 +118,25 @@ void notice(Window* ui,const std::string& text) {
 }
 void invoke(Window* ui,const char* cmd) {
     if(!ui->window || ui->busy) return;
+    std::string routeCommand;
+    if(std::string_view(cmd)=="route-test" || std::string_view(cmd)=="route-save") {
+        bool save=std::string_view(cmd)=="route-save", ru=ui->russian;
+        if(ui->modelBusy || (save?ui->signedIn:!ui->custom)) return;
+        if(ui->custom && ui->routeAddress.find_first_of("@?#|\r\n")!=std::string::npos) {
+            notice(ui,ru?"Укажите адрес без учётных данных, параметров или фрагмента.":"Enter an address without credentials, query parameters, or fragments."); return;
+        }
+        if(save && ui->custom && ui->routeType=="api") {
+            auto d=gtk_message_dialog_new(GTK_WINDOW(ui->window),GTK_DIALOG_MODAL,GTK_MESSAGE_WARNING,GTK_BUTTONS_NONE,"%s",ru?
+                "Свой API-сервер будет получать данные авторизации. Используйте только доверенный сервер.":
+                "The custom API server will receive authentication credentials. Only use a server you trust.");
+            gtk_dialog_add_buttons(GTK_DIALOG(d),ru?"Отмена":"Cancel",GTK_RESPONSE_CANCEL,ru?"Доверять и применить":"Trust and apply",GTK_RESPONSE_ACCEPT,nullptr);
+            gtk_dialog_set_default_response(GTK_DIALOG(d),GTK_RESPONSE_CANCEL);
+            int answer=gtk_dialog_run(GTK_DIALOG(d)); gtk_widget_destroy(d);
+            if(answer!=GTK_RESPONSE_ACCEPT || !ui->window) return;
+        }
+        routeCommand=std::string(cmd)+"="+(ui->custom?ui->routeType:"official")+"|"+(ui->custom?ui->routeAddress:"");
+        cmd=routeCommand.c_str();
+    }
     if(std::string_view(cmd)=="github") {g_app_info_launch_default_for_uri("https://github.com/Xoma163/quota-bar",nullptr,nullptr);return;}
     if(ui->retry) {g_source_remove(ui->retry); ui->retry=0;}
     if(std::string_view(cmd)=="uninstall") {

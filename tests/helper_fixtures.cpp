@@ -2,6 +2,7 @@
 #include "desktop.h"
 #include "http.h"
 #include "vault.h"
+#include "route_posix.h"
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -9,6 +10,7 @@
 #include <thread>
 #include <unistd.h>
 
+bool routeposix::test(const route::Config& draft) {return draft.mode=="api" && draft.address=="https://gateway.example";}
 namespace vault {
 std::string load() {
     auto mode=std::string_view(std::getenv("QB_FIXTURE_VAULT"));

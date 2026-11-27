@@ -25,3 +25,17 @@ with tempfile.TemporaryDirectory() as home:
             assert view['needsLogin']==(mode=='rejected')
             login = next(f for f in view['fields'] if f['id']=='LOGIN')
             assert login['enabled']==(mode=='rejected')
+
+    def route(cmd, vault='absent'):
+        return json.loads(subprocess.check_output([sys.argv[1], cmd, '--form', '--privacy'],
+                          env=dict(env, QB_FIXTURE_VAULT=vault)))
+
+    draft = 'api|https://gateway.example'
+    assert route('route-test='+draft)['notice']=='Connection succeeded.'
+    assert route('peek')['routeMode']=='official'
+    assert route('route-save='+draft, 'rejected')['routeMode']=='official'
+    assert route('route-save=api|http://insecure.example')['routeMode']=='official'
+    assert route('route-save='+draft)['routeAddress']=='https://gateway.example'
+    assert route('refresh')['routeMode']=='api'
+    assert route('route-save=proxy|http://localhost:3128')['routeMode']=='proxy'
+    assert route('route-save=official|')['routeAddress']==''

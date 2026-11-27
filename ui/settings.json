@@ -5,11 +5,11 @@
     {"id":"openai-codex", "label":["OpenAI Codex","OpenAI Codex"], "groups":["ACCOUNT","CONNECTION","QUOTA","NOTIFICATIONS"]}
   ],
   "sections": [
-    {"id":"CONNECTION","platform":"windows","label":["Connection","Подключение"],"rows":[
-      [{"id":"SERVER","platform":"windows","type":"choice","label":["Server","Сервер"]}],
-      [{"id":"ROUTE_TYPE","platform":"windows","type":"choice","label":["Connection type","Тип подключения"]}],
-      [{"id":"ROUTE_ADDRESS","platform":"windows","type":"edit","label":["Address","Адрес"]}],
-      [{"id":"ROUTE_TEST","platform":"windows","type":"button","label":["Test connection","Проверить связь"]},{"id":"ROUTE_SAVE","platform":"windows","type":"button","label":["Apply","Применить"]}]
+    {"id":"CONNECTION","label":["Connection","Подключение"],"rows":[
+      [{"id":"SERVER","type":"choice","label":["Server","Сервер"]}],
+      [{"id":"ROUTE_TYPE","type":"choice","label":["Connection type","Тип подключения"]}],
+      [{"id":"ROUTE_ADDRESS","type":"edit","label":["Address","Адрес"]}],
+      [{"id":"ROUTE_TEST","type":"button","label":["Test connection","Проверить связь"]},{"id":"ROUTE_SAVE","type":"button","label":["Apply","Применить"]}]
     ]},
     {"id":"INDICATOR", "label":["Indicator","Индикатор"], "rows":[
       [{"id":"THEME", "type":"choice", "label":["Settings theme","Тема настроек"], "options":[["system","System default","Как в системе"],["dark","Dark","Тёмная"],["light","Light","Светлая"]]}],

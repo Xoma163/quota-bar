@@ -24,6 +24,23 @@ with tempfile.TemporaryDirectory() as home:
         return json.loads(subprocess.check_output([helper, command, '--form'], env=env))
 
     assert [f['id'] for f in run('peek')['fields']] == expected
+    # Exercise the real HTTP transport without opening a remote connection or vault.
+    import socketserver
+    import threading
+    received = []
+    class RefuseTunnel(socketserver.StreamRequestHandler):
+        def handle(self):
+            received.append(self.rfile.readline().strip())
+            self.wfile.write(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+    with socketserver.TCPServer(('127.0.0.1', 0), RefuseTunnel) as proxy:
+        thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+        thread.start()
+        try:
+            view = run(f'route-test=proxy|http://127.0.0.1:{proxy.server_address[1]}')
+            assert view['routeMode']=='official' and received and received[0].startswith(b'CONNECT chatgpt.com:443 ')
+        finally:
+            proxy.shutdown()
+            thread.join()
     form = run('peek')
     assert form['THEME']=='system'
     for theme in ('dark','light','system'):

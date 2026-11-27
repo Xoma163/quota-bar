@@ -9,6 +9,7 @@
 #include "release.h"
 #include "settings_model.h"
 #include "vault.h"
+#include "route_posix.h"
 #include <chrono>
 #include <csignal>
 #include <sys/wait.h>
@@ -81,6 +82,15 @@ void writeState(const fs::path& path, const Object& state) {
     out.close();
     if (!out) throw std::runtime_error("Cannot save quota state");
     fs::rename(temp, path);
+}
+
+void loadRoute(const fs::path& dir) {
+    auto path=dir/"connection.json";
+    if(!fs::exists(path)) return;
+    auto obj=readState(path);
+    if(!obj.at("mode").is<std::string>() || !obj.at("address").is<std::string>()) throw std::runtime_error("Invalid connection settings");
+    route::Config c{obj.at("mode").get<std::string>(),obj.at("address").get<std::string>()};
+    route::parse(c); routeposix::active=c;
 }
 
 void record(Object& state, const quota::Snapshot& snapshot, std::time_t now) {
@@ -166,7 +176,9 @@ Object run(const std::string& command) {
     // Lock spans token refresh and cache replacement. Competing panel readers never block login.
     const int lock = open((dir / "lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (lock < 0) throw std::runtime_error("Cannot open quota lock");
-    if (flock(lock, LOCK_EX | LOCK_NB) != 0) return view(readState(path), now, true);
+    bool locked=flock(lock, LOCK_EX | LOCK_NB)==0;
+    loadRoute(dir);
+    if (!locked) return view(readState(path), now, true);
     if(command=="uninstall-confirmed") {
         boundedSignOut();
         bool cleared=true;
@@ -174,6 +186,8 @@ Object run(const std::string& command) {
         for(auto name:{"state.json","state.json.new"})
             if(unlink((dir/name).c_str()) && errno!=ENOENT) throw std::runtime_error("Cannot remove local data");
         if(!cleared) throw std::runtime_error("Cannot clear credentials");
+        for(auto name:{"connection.json","connection.json.new"})
+            if(unlink((dir/name).c_str()) && errno!=ENOENT) throw std::runtime_error("Cannot remove connection settings");
 #ifndef __APPLE__
         managed::removeInstallation();
 #endif
@@ -182,6 +196,26 @@ Object run(const std::string& command) {
         return {{"uninstalled",Value(true)}};
     }
     state = readState(path);
+    if(command.rfind("route-test=",0)==0 || command.rfind("route-save=",0)==0) {
+        auto out=view(state,now,false); bool ru=out.at("russian").get<bool>();
+        const char* message;
+        try {
+            auto sep=command.find('|',11);
+            if(sep==command.npos) throw std::invalid_argument("Invalid route");
+            route::Config c{command.substr(11,sep-11),command.substr(sep+1)};
+            route::parse(c);
+            if(command.rfind("route-test=",0)==0) {
+                message=routeposix::test(c)?(ru?"Соединение установлено.":"Connection succeeded."):(ru?"Не удалось установить соединение.":"Connection failed.");
+            } else if(account::signedIn()) message=ru?"Сначала выйдите из аккаунта.":"Sign out before changing the connection.";
+            else {
+                clearAccount(state);writeState(path,state);
+                writeState(dir/"connection.json",{{"mode",Value(c.mode)},{"address",Value(c.address)}});
+                routeposix::active=c;out=view(state,now,false);
+                message=ru?"Настройки подключения сохранены.":"Connection settings saved.";
+            }
+        } catch(const std::exception&) {message=ru?"Проверьте адрес и доступ к настройкам подключения.":"Check the address and access to the connection settings.";}
+        out["notice"]=Value(std::string(message));return out;
+    }
     if(command=="peek") return view(state,now,false);
     if(form::apply(state,command)) { writeState(path,state); return view(state,now,false); }
     if(command=="updates") { auto result=view(state,now,false); put(result,"latestBuild",release::latest()); put(result,"currentBuild",release::current); return result; }
@@ -265,7 +299,7 @@ int main(int argc, char** argv) {
     umask(0077);
     try {
         executable=argv[0];
-        if(argc==2 && std::string_view(argv[1])=="--uninstall-logout-worker") return account::signOut().localCredentialsCleared?0:1;
+        if(argc==2 && std::string_view(argv[1])=="--uninstall-logout-worker") {loadRoute(stateDir());return account::signOut().localCredentialsCleared?0:1;}
 #ifndef __APPLE__
         extern int linuxPreferences();
         for(int i=1;i<argc;++i) if(std::string_view(argv[i])=="--privacy") setenv("QUOTABAR_PRIVACY","1",1);
@@ -279,7 +313,11 @@ int main(int argc, char** argv) {
             else command=argv[i];
         }
         auto result=run(command);
-        if(showForm && !result.count("uninstalled")) form::attach(result);
+        if(showForm && !result.count("uninstalled")) {
+            result["routeMode"]=Value(routeposix::active.mode);
+            result["routeAddress"]=Value(routeposix::active.address);
+            form::attach(result);
+        }
         std::cout<<Value(result).serialize()<<'\n';
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
