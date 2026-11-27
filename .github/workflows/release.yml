@@ -165,7 +165,7 @@ jobs:
           plist="$app/Contents/Info.plist"
           plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$plist"
           if [[ -n "$PUBLIC" ]]; then
-            plutil -insert SUPublicEDKey -string "$PUBLIC" "$plist"
+            plutil -insert SUPublicEDKey -string "$(printf %s "$PUBLIC" | tr -d '\r\n')" "$plist"
             plutil -insert SUFeedURL -string https://github.com/Xoma163/quota-bar/releases/latest/download/appcast.xml "$plist"
             plutil -insert SUEnableAutomaticChecks -bool NO "$plist"
           fi
@@ -258,11 +258,21 @@ jobs:
           let archive = try Data(contentsOf: URL(fileURLWithPath: "QuotaBar-macos-universal.zip"))
           guard key.isValidSignature(Data(base64Encoded: String(fields[1]))!, for: archive) else { exit(1) }
           SWIFT
+      - name: Build Sparkle's test CLI (not included in the binary distribution)
+        if: env.PUBLIC != ''
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://codeload.github.com/sparkle-project/Sparkle/tar.gz/refs/tags/2.10.1 -o sparkle-src.tgz
+          echo 'cd6f47568af791c2d2bb49da6a55519b1726ecaad7dad032c9f86590953ff3a9  sparkle-src.tgz' | shasum -a 256 -c -
+          tar xf sparkle-src.tgz
+          cd Sparkle-2.10.1
+          xcodebuild -quiet -project Sparkle.xcodeproj -scheme sparkle-cli -configuration Release -derivedDataPath "$RUNNER_TEMP/cli-build" CODE_SIGN_IDENTITY=- build
+          test -x "$RUNNER_TEMP/cli-build/Build/Products/Release/sparkle.app/Contents/MacOS/sparkle"
       - name: Install the signed archive into a temporary older app
         if: env.PUBLIC != ''
         timeout-minutes: 5
         run: |
-          python3 tests/sparkle_upgrade.py "$RUNNER_TEMP/sparkle/bin/sparkle" "$GITHUB_RUN_NUMBER"
+          python3 tests/sparkle_upgrade.py "$RUNNER_TEMP/cli-build/Build/Products/Release/sparkle.app/Contents/MacOS/sparkle" "$GITHUB_RUN_NUMBER"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-universal
