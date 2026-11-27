@@ -41,15 +41,17 @@ for section in schema['sections']:
             k, kind = f['id'], f['type']; field(f, kind, row)
             id = 'IDC_' + k
             visibility.append((tab,id))
-            if kind == 'choice': visibility.append((tab,id+'_LABEL'))
+            if kind in ('choice','edit'): visibility.append((tab,id+'_LABEL'))
             if kind == 'choice':
                 block += [f'LTEXT "", {id}_LABEL, 8,{y+2},81,11', f'COMBOBOX {id},90,{y},86,100,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP']
+            elif kind == 'edit':
+                block += [f'LTEXT "", {id}_LABEL, 8,{y+2},36,11', f'EDITTEXT {id},45,{y},131,14,ES_AUTOHSCROLL | WS_TABSTOP']
             elif kind == 'button':
                 block.append(f'PUSHBUTTON "",{id},{8+88*i},{y},{85 if i==0 else 80},16')
             elif kind == 'toggle': block.append(f'AUTOCHECKBOX "",{id},8,{y},168,12')
             elif kind == 'value': block.append(f'LTEXT "",{id},8,{y},168,12,SS_NOPREFIX | SS_ENDELLIPSIS')
             else: raise ValueError(kind)
-        y += {'choice':16,'button':18,'toggle':14,'value':14}[cells[0]['type']]
+        y += {'choice':16,'edit':17,'button':18,'toggle':14,'value':14}[cells[0]['type']]
     y += 3
     controls += [f'GROUPBOX "",IDC_{section["id"]},3,{first},178,{y-first}', *block]; y += 3
     height = max(height, y+2)
@@ -62,7 +64,7 @@ write('settings_schema.h', '#pragma once\n#include <string_view>\nnamespace sche
     'struct Tab { const char *id,*en,*ru; }; inline constexpr Tab tabs[]{'+','.join('{'+','.join(map(literal,[t['id'],*t['label']]))+'}' for t in tabs)+'};\n' +
     'inline constexpr int fieldTabs[]{'+','.join(str(tab_for[s['id']]) for s in schema['sections'] for _ in range(1+sum(map(len,s['rows']))))+'};\n' +
     'inline constexpr Field fields[]{'+',\n'.join(records)+'};\ninline constexpr Option options[]{'+',\n'.join(options)+'};\n}\n')
-write('settings_bindings.inc', '\n'.join(f'{{"{f["id"]}", IDC_{f["id"]}{"_LABEL" if f.get("type")=="choice" else ""}}},' for section in schema['sections'] for f in [section,*[f for cells in section['rows'] for f in cells]])+'\n')
+write('settings_bindings.inc', '\n'.join(f'{{"{f["id"]}", IDC_{f["id"]}{"_LABEL" if f.get("type") in ("choice","edit") else ""}}},' for section in schema['sections'] for f in [section,*[f for cells in section['rows'] for f in cells]])+'\n')
 root = Path(__file__).resolve().parents[1]
 header = (root / 'vendor/picojson.h').read_text(encoding='utf-8')
 notice = header.split('*/',1)[0].removeprefix('/*')

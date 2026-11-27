@@ -2,9 +2,15 @@
   "title": ["QuotaBar — Settings", "QuotaBar — Настройки"],
   "tabs": [
     {"id":"general", "label":["General","Общие"], "groups":["INDICATOR","BEHAVIOR","ABOUT","DANGER_ZONE"]},
-    {"id":"openai-codex", "label":["OpenAI Codex","OpenAI Codex"], "groups":["ACCOUNT","QUOTA","NOTIFICATIONS"]}
+    {"id":"openai-codex", "label":["OpenAI Codex","OpenAI Codex"], "groups":["ACCOUNT","CONNECTION","QUOTA","NOTIFICATIONS"]}
   ],
   "sections": [
+    {"id":"CONNECTION","platform":"windows","label":["Connection","Подключение"],"rows":[
+      [{"id":"SERVER","platform":"windows","type":"choice","label":["Server","Сервер"]}],
+      [{"id":"ROUTE_TYPE","platform":"windows","type":"choice","label":["Connection type","Тип подключения"]}],
+      [{"id":"ROUTE_ADDRESS","platform":"windows","type":"edit","label":["Address","Адрес"]}],
+      [{"id":"ROUTE_TEST","platform":"windows","type":"button","label":["Test connection","Проверить связь"]},{"id":"ROUTE_SAVE","platform":"windows","type":"button","label":["Apply","Применить"]}]
+    ]},
     {"id":"INDICATOR", "label":["Indicator","Индикатор"], "rows":[
       [{"id":"THEME", "type":"choice", "label":["Settings theme","Тема настроек"], "options":[["system","System default","Как в системе"],["dark","Dark","Тёмная"],["light","Light","Светлая"]]}],
       [{"id":"FORMAT", "type":"choice", "label":["Label format","Формат строки"], "options":[["timer","Percent and time","Процент и время"],["percent","Percent only","Только процент"],["time","Time only","Только время"],["date","Percent and reset date","Процент и дата сброса"]]}],

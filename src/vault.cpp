@@ -1,15 +1,20 @@
 #include "vault.h"
+#include "route_win.h"
 #include <windows.h>
 #include <wincred.h>
 #include <memory>
 #include <stdexcept>
 
 namespace vault {
-constexpr auto name = L"codex-quota-bar/openai";
+std::wstring target() {
+    auto config=routewin::load();
+    if(config.mode!="api") return L"codex-quota-bar/openai";
+    return L"codex-quota-bar/server/"+std::wstring(config.address.begin(),config.address.end());
+}
 
 std::string load() {
     PCREDENTIALW raw = nullptr;
-    if (!CredReadW(name, CRED_TYPE_GENERIC, 0, &raw)) {
+    if (!CredReadW(target().c_str(), CRED_TYPE_GENERIC, 0, &raw)) {
         if (GetLastError()==ERROR_NOT_FOUND) return {};
         throw std::runtime_error("Credential Manager unavailable");
     }
@@ -20,7 +25,7 @@ std::string load() {
 void save(const std::string& token) {
     CREDENTIALW entry{};
     entry.Type = CRED_TYPE_GENERIC;
-    entry.TargetName = const_cast<wchar_t*>(name);
+    auto name=target();entry.TargetName = name.data();
     entry.Persist = CRED_PERSIST_LOCAL_MACHINE;
     entry.CredentialBlob = reinterpret_cast<BYTE*>(const_cast<char*>(token.data()));
     entry.CredentialBlobSize = static_cast<DWORD>(token.size());
@@ -28,7 +33,7 @@ void save(const std::string& token) {
 }
 
 void clear() {
-    if (!CredDeleteW(name, CRED_TYPE_GENERIC, 0) && GetLastError() != ERROR_NOT_FOUND)
+    if (!CredDeleteW(target().c_str(), CRED_TYPE_GENERIC, 0) && GetLastError() != ERROR_NOT_FOUND)
         throw std::runtime_error("Credential Manager could not remove the token");
 }
 }

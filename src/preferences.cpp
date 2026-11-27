@@ -1,6 +1,8 @@
 #include "preferences.h"
 #include "preferences_ids.h"
 #include "poll_interval.h"
+#include "route_win.h"
+#include <thread>
 #include "settings.h"
 #include "release.h"
 #include "settings_schema.h"
@@ -11,6 +13,14 @@
 
 namespace {
 using Choice = std::pair<int, std::wstring>;
+constexpr UINT routeResult = WM_APP + 71;
+const wchar_t* routeText(HWND w, const wchar_t* ru, const wchar_t* en) {
+    return GetPropW(w,L"QuotaBar.Russian") ? ru : en;
+}
+void invalidAddress(HWND w) {
+    MessageBoxW(w,routeText(w,L"Неверный адрес. Для API нужен адрес https://, для HTTP-прокси — http://. Используйте только символы ASCII.",
+                              L"Invalid address. Use https:// for an API server or http:// for an HTTP proxy. Use ASCII characters only."),L"QuotaBar",MB_ICONWARNING);
+}
 constexpr COLORREF darkBg=RGB(32,32,32), darkControl=RGB(48,48,48), darkText=RGB(242,242,242);
 // Keep native hit testing, keyboard handling and accessibility. Only replace the
 // dark paint for classic controls without a complete Windows dark visual style.
@@ -80,6 +90,7 @@ void selectPage(HWND window, int page) {
 #include "settings_visibility.inc"
     };
     for (auto [tab,id]:items) ShowWindow(GetDlgItem(window,id), tab==page ? SW_SHOWNA : SW_HIDE);
+    RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
 }
 std::wstring wideText(const char* utf8) {
     int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
@@ -145,6 +156,16 @@ void Preferences::applyMenuTheme() {
     if(mode!=last){set(mode);flush();last=mode;}
 }
 
+void Preferences::enableRoute(HWND w) {
+    // Disable the inputs, not their captions: Win32 embosses disabled static text.
+    for(int id : {IDC_ROUTE_TYPE,IDC_ROUTE_ADDRESS,IDC_ROUTE_TEST})
+        EnableWindow(GetDlgItem(w,id),custom_ && !testing_);
+    for(int id : {IDC_ROUTE_TYPE_LABEL,IDC_ROUTE_ADDRESS_LABEL})
+        InvalidateRect(GetDlgItem(w,id),nullptr,TRUE);
+    EnableWindow(GetDlgItem(w,IDC_SERVER),!testing_);
+    EnableWindow(GetDlgItem(w,IDC_ROUTE_SAVE),canSave_ && !testing_);
+}
+
 INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) {
         SetWindowLongPtrW(w, DWLP_USER, lp);
@@ -160,8 +181,17 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         return TRUE;
     }
     if (msg == WM_CLOSE || (msg == WM_COMMAND && LOWORD(wp) == IDCANCEL)) { DestroyWindow(w); return TRUE; }
-    if (msg == WM_NCDESTROY) {
-        if (auto self = reinterpret_cast<Preferences*>(GetWindowLongPtrW(w, DWLP_USER))) self->window_ = nullptr;
+    auto self = reinterpret_cast<Preferences*>(GetWindowLongPtrW(w, DWLP_USER));
+    if (msg == WM_NCDESTROY && self) {
+        self->window_ = nullptr;
+        self->routeLoaded_ = self->testing_ = self->canSave_ = false;
+    }
+    if(msg == routeResult && self && self->testing_ && wp == self->testId_) {
+        self->testing_=false;
+        self->enableRoute(w);
+        if(lp<0) invalidAddress(w);
+        else MessageBoxW(w,lp ? routeText(w,L"Соединение установлено.",L"Connection succeeded.") : routeText(w,L"Не удалось установить соединение.",L"Connection failed."),L"QuotaBar",lp ? MB_ICONINFORMATION : MB_ICONWARNING);
+        return TRUE;
     }
     if (msg == WM_NOTIFY) {
         const auto hdr = reinterpret_cast<NMHDR*>(lp);
@@ -173,6 +203,10 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         const bool input=msg==WM_CTLCOLORLISTBOX || msg==WM_CTLCOLOREDIT;
         HDC dc=reinterpret_cast<HDC>(wp);
         SetDCBrushColor(dc,input?darkControl:darkBg); SetBkColor(dc,input?darkControl:darkBg); SetTextColor(dc,darkText);
+        if(msg==WM_CTLCOLORSTATIC && self && (!self->custom_ || self->testing_)) {
+            int id=GetDlgCtrlID(reinterpret_cast<HWND>(lp));
+            if(id==IDC_ROUTE_TYPE_LABEL || id==IDC_ROUTE_ADDRESS_LABEL) SetTextColor(dc,RGB(176,176,176));
+        }
         return reinterpret_cast<INT_PTR>(GetStockObject(DC_BRUSH));
     }
     if (msg==WM_DRAWITEM && wp==IDC_UNINSTALL) {
@@ -200,6 +234,14 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
     if (HIWORD(wp) == CBN_SELCHANGE) {
         HWND box = reinterpret_cast<HWND>(lp);
         auto index = SendMessageW(box, CB_GETCURSEL, 0, 0);
+        if(self && (LOWORD(wp)==IDC_SERVER || LOWORD(wp)==IDC_ROUTE_TYPE)) {
+            if(index!=CB_ERR) {
+                bool second=SendMessageW(box,CB_GETITEMDATA,index,0)==1;
+                if(LOWORD(wp)==IDC_SERVER) self->custom_=second; else self->proxy_=second;
+                self->enableRoute(w);
+            }
+            return TRUE;
+        }
         if(LOWORD(wp)==IDC_THEME && index!=CB_ERR) {
             int mode=static_cast<int>(SendMessageW(box,CB_GETITEMDATA,index,0));
             settings::write(L"theme",mode); applyTheme(w,mode); return TRUE;
@@ -207,6 +249,46 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         if (index != CB_ERR) cmd = static_cast<int>(SendMessageW(box, CB_GETITEMDATA, index, 0));
     } else if (HIWORD(wp) == BN_CLICKED) {
         switch (LOWORD(wp)) {
+        case IDC_ROUTE_TEST:
+        case IDC_ROUTE_SAVE: {
+            const bool test=LOWORD(wp)==IDC_ROUTE_TEST;
+            if(!self || !self->routeLoaded_ || self->testing_ || (test ? !self->custom_ : !self->canSave_)) return TRUE;
+            route::Config draft;
+            if(self->custom_) {
+                draft.mode=self->proxy_ ? "proxy" : "api";
+                HWND edit=GetDlgItem(w,IDC_ROUTE_ADDRESS);
+                std::wstring address(GetWindowTextLengthW(edit)+1,0);
+                address.resize(GetWindowTextW(edit,address.data(),static_cast<int>(address.size())));
+                for(wchar_t c : address) {
+                    if(c>127) { invalidAddress(w); return TRUE; }
+                    draft.address.push_back(static_cast<char>(c));
+                }
+                try { route::parse(draft); } catch(const std::exception&) { invalidAddress(w); return TRUE; }
+            }
+            if(test) {
+                const auto id=++self->testId_;
+                try {
+                    std::thread([w,id,draft] {
+                        LPARAM result=-1;
+                        try { result=routewin::test(draft); } catch(const std::exception&) {}
+                        PostMessageW(w,routeResult,id,result);
+                    }).detach();
+                    self->testing_=true;
+                    self->enableRoute(w);
+                } catch(const std::exception&) {
+                    MessageBoxW(w,routeText(w,L"Не удалось начать проверку.",L"Could not start connection test."),L"QuotaBar",MB_ICONERROR);
+                }
+                return TRUE;
+            }
+            if(draft.mode=="api") {
+                std::wstring warning=routeText(w,L"Токены входа, выданные через этот сервер, будут отправляться на него. Вы доверяете этому серверу?",L"Login tokens issued through this server will be sent to it. Do you trust this server?");
+                warning+=L"\n\n"+wideText(draft.address.c_str());
+                if(MessageBoxW(w,warning.c_str(),L"QuotaBar",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES || self->window_!=w || !self->canSave_) return TRUE;
+            }
+            try { routewin::save(draft); }
+            catch(const std::exception&) { MessageBoxW(w,routeText(w,L"Не удалось сохранить настройки подключения.",L"Could not save connection settings."),L"QuotaBar",MB_ICONERROR); }
+            return TRUE;
+        }
         case IDC_SHOW_QUOTA_ICON: cmd = menu::ShowIcon; break;
         case IDC_STARTUP: cmd = menu::Startup; break;
         case IDC_RECOVER_WEEK: cmd = menu::RecoverWeek; break;
@@ -248,8 +330,24 @@ void Preferences::sync(const menu::State& s) {
         if (id == IDC_PREVIEW) label += indicator::preview(s.limits, s.style, std::time(nullptr), s.russian);
         if (id == IDC_VERSION && release::current) label = L"QuotaBar · build-" + std::to_wstring(release::current);
         if (id == IDC_UPDATE && s.checkingRelease) label = tr(L"Проверка…", L"Checking…");
-        if (id != IDC_EMAIL) set(id, label);
+        if (id == IDC_ROUTE_ADDRESS) set(IDC_ROUTE_ADDRESS_LABEL,label);
+        else if (id != IDC_EMAIL) set(id, label);
     }
+    if(!routeLoaded_) {
+        routeLoaded_=true;
+        route::Config saved;
+        try { saved=routewin::load(); } catch(const std::exception&) { invalidAddress(window_); }
+        if(!window_) return;
+        custom_=saved.mode!="official";
+        proxy_=saved.mode=="proxy";
+        set(IDC_ROUTE_ADDRESS,wideText(saved.address.c_str()));
+    }
+    choices(ctl(IDC_SERVER),{{0,tr(L"Официальный",L"Official")},{1,tr(L"Свой",L"Custom")}},custom_);
+    choices(ctl(IDC_ROUTE_TYPE),{{0,tr(L"API-сервер",L"API server")},{1,tr(L"HTTP-прокси",L"HTTP proxy")}},proxy_);
+    canSave_=!s.busy && (!s.signedIn || s.demo);
+    if(s.signedIn && !s.demo) set(IDC_ROUTE_SAVE,tr(L"Сначала выйдите",L"Sign out first"));
+    if(testing_) set(IDC_ROUTE_TEST,tr(L"Проверка…",L"Testing…"));
+    enableRoute(window_);
     const auto& email = s.limits.email;
     int n = MultiByteToWideChar(CP_UTF8, 0, email.data(), static_cast<int>(email.size()), nullptr, 0);
     std::wstring wide(n, 0);

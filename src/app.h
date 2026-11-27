@@ -12,7 +12,7 @@
 class Application {
 public:
     Application(bool demo,bool privacy);
-    int run(HINSTANCE instance);
+    int run(HINSTANCE instance,bool preview=false);
 
 private:
     static LRESULT CALLBACK dispatch(HWND window, UINT msg, WPARAM wp, LPARAM lp);

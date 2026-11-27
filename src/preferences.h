@@ -11,4 +11,7 @@ public:
 private:
     static INT_PTR CALLBACK procedure(HWND, UINT, WPARAM, LPARAM);
     HWND window_{};
+    void enableRoute(HWND);
+    bool routeLoaded_{}, custom_{}, proxy_{}, canSave_{}, testing_{};
+    UINT_PTR testId_{};
 };

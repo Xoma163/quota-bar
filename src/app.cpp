@@ -39,7 +39,7 @@ Application::Application(bool demo,bool privacy)
 
 const wchar_t* Application::tr(const wchar_t* ru, const wchar_t* en) const { return russian_ ? ru : en; }
 
-int Application::run(HINSTANCE instance) {
+int Application::run(HINSTANCE instance,bool preview) {
     WNDCLASSW wc{};
     wc.hInstance = instance;
     wc.lpfnWndProc = dispatch;
@@ -48,6 +48,16 @@ int Application::run(HINSTANCE instance) {
     if (!CreateWindowExW(WS_EX_TOOLWINDOW, controllerClass, L"QuotaBar", WS_POPUP, 0, 0, 0, 0,
                          nullptr, nullptr, instance, this)) return 1;
     refresh();
+    if(preview) {
+        if(!preferences_.show(window_)) return 1;
+        preferences_.sync(uiState());
+        MSG msg{};
+        while(preferences_.handle() && GetMessageW(&msg,nullptr,0,0)>0) {
+            if(msg.message==Preferences::commandMessage) continue;
+            if(!IsDialogMessageW(preferences_.handle(),&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+        }
+        return 0;
+    }
     tick();
     SetTimer(window_, tickTimer, 1000, nullptr);
     MSG msg{};
