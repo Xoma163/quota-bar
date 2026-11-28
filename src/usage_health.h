@@ -35,13 +35,13 @@ inline std::wstring failureNotice(Failure f,bool ru,bool loginCompleted,bool dur
         duringLogin ? (ru?L"Не удалось завершить вход. ":L"Could not finish signing in. ") :
         (ru?L"Не удалось обновить лимиты. ":L"Could not refresh quota. ");
     switch(f) {
-    case Auth: return text+(ru?L"Сервер не принял данные входа. Проверьте выбранный сервер и войдите снова.":L"The server rejected the credentials. Check the selected server and sign in again.");
+    case Auth: return text+(ru?L"OpenAI не принял данные входа. Войдите снова.":L"OpenAI rejected the credentials. Sign in again.");
     case Forbidden: return text+(ru?L"Сервер отказал в доступе (403). Проверьте права аккаунта.":L"The server denied access (403). Check your account permissions.");
-    case Missing: return text+(ru?L"Адрес запроса не найден (404). Проверьте адрес API в настройках OpenAI Codex.":L"The request address was not found (404). Check the API address in OpenAI Codex settings.");
+    case Missing: return text+(ru?L"Адрес запроса не найден (404). Проверьте обновления QuotaBar.":L"The request address was not found (404). Check for QuotaBar updates.");
     case Format: return text+(duringLogin && !loginCompleted ? (ru?L"Ответ сервера не подходит для входа по коду Codex.":L"The server response does not support Codex device sign-in.") : (ru?L"В ответе нет данных о недельном или пятичасовом лимите в формате Codex. Проверьте, поддерживает ли сервер запрос лимитов.":L"The response contains no readable weekly or five-hour Codex quota. Check that the server supports quota requests."));
     case Limited: return text+(ru?L"Слишком много запросов (429). Подождите и попробуйте позже.":L"Too many requests (429). Wait before trying again.");
     case Vault: return text+(ru?L"Разблокируйте системное хранилище учётных данных и попробуйте снова.":L"Unlock your system credential store and try again.");
-    case Offline: case Connection: return text+(ru?L"Нет связи с сервером. Проверьте сеть и адрес сервера.":L"Cannot reach the server. Check your network and the server address.");
+    case Offline: case Connection: return text+(ru?L"Нет связи с OpenAI. Проверьте сеть и настройки прокси.":L"Cannot reach OpenAI. Check your network and proxy settings.");
     case Service: return text+(ru?L"На стороне сервера произошла ошибка. Попробуйте позже.":L"The server reported an error. Try again later.");
     default: return text+(ru?L"Проверьте настройки OpenAI Codex и повторите попытку.":L"Check your OpenAI Codex settings and try again.");
     }

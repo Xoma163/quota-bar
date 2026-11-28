@@ -4,14 +4,13 @@
 #include <netinet/in.h>
 #include "desktop.h"
 #include "vault.h"
-#include "route_posix.h"
 #include <stdexcept>
 
 namespace {
 NSMutableDictionary* query() {
     return [@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
               (__bridge id)kSecAttrService: @"org.codexquotabar.session",
-              (__bridge id)kSecAttrAccount: [NSString stringWithUTF8String:routeposix::credentialAccount().c_str()]} mutableCopy];
+              (__bridge id)kSecAttrAccount: @"openai"} mutableCopy];
 }
 void check(OSStatus status) {
     if (status != errSecSuccess) throw std::runtime_error("Keychain unavailable");

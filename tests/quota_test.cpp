@@ -1,5 +1,6 @@
 #include "quota.h"
-#include "route.h"
+#include "providers/codex/device_page.h"
+#include "global_proxy.h"
 #include "providers/codex/usage.h"
 #include "usage_health.h"
 #include "indicator.h"
@@ -16,29 +17,18 @@ void check(bool condition, const char* message) {
 }
 
 int main() {
-    auto api=route::parse({"api","https://gateway.example:8443/codex/"});
-    check(api.host=="gateway.example" && api.port==8443 && api.prefix=="/codex", "gateway path mapping");
-    route::Config gw{"api","https://gateway.example:8443/team/"};
-    check(route::devicePage(gw,"")=="https://gateway.example:8443/team/codex/device","gateway device page");
-    check(route::devicePage(gw,"https://auth.openai.com/codex/device")=="https://auth.openai.com/codex/device","official verification issuer");
-    bool blocked=false;try{route::devicePage(gw,"https://unrelated.example/device");}catch(const std::exception&){blocked=true;}
-    check(blocked,"untrusted device verification host");
-    std::string prefilled="https://gateway.example:8443/device?user_code=TEST-ONLY";
-    check(route::devicePage(gw,"",prefilled)==prefilled,"trusted prefilled link");
-    check(route::devicePage(gw,"","https://other.example/device?user_code=TEST")==route::devicePage(gw,""),"reject cross-origin prefill");
-    route::Config split{"api-openai",gw.address};
-    check(route::useGateway(gw,false) && route::useGateway(gw,true),"gateway handles both API and auth");
-    check(!route::useGateway(split,false) && route::useGateway(split,true),"keep OpenAI OAuth off the usage gateway");
-    check(route::devicePage(split,"")=="https://auth.openai.com/codex/device","split mode device login issuer");
-    blocked=false;try{route::devicePage(split,"https://gateway.example:8443/device");}catch(const std::exception&){blocked=true;}
-    check(blocked,"gateway cannot impersonate OpenAI login issuer");
-    check(route::credentialAccount(gw)!=route::credentialAccount(split) && route::credentialAccount(split)!=route::credentialAccount({}),"keep all credential namespaces distinct");
-    bool obsolete=false; try{route::parse({"proxy","https://localhost"});}catch(const std::exception&){obsolete=true;}
-    check(obsolete,"obsolete proxy must not become an API route");
-    for(auto url:{"http://gw","https://user:secret@gw","https://gw?token=x","https://gw:0","https://gw/a/../b","https://gw\r\n"}) {
-        bool rejected=false; try{route::parse({"api",url});}catch(const std::exception&){rejected=true;}
-        check(rejected,"unsafe route accepted");
+    check(proxysettings::curlUrl("socks5://u:p%40ss@localhost:1080")=="socks5h://u:p%40ss@localhost:1080","proxy-side DNS");
+    check(proxysettings::curlUrl("http://localhost:3128")=="http://localhost:3128","HTTP proxy");
+    for(auto s:{"http://bad:pass@host:0","http://host:3128/path","http://u:p@evil@host:123","socks5://host:80\r\n"}) {
+        bool bad=false;try{proxysettings::curlUrl(s);}catch(const std::exception&){bad=true;}check(bad,"invalid proxy accepted");
     }
+    using account::codex::codexDevicePage;
+    check(codexDevicePage("","")=="https://auth.openai.com/codex/device","official verification issuer");
+    std::string complete="https://auth.openai.com/codex/device?user_code=TEST";
+    check(codexDevicePage("",complete)==complete,"trusted complete link");
+    check(codexDevicePage("","https://other.example/device")==codexDevicePage("",""),"ignore untrusted prefill");
+    bool blocked=false;try{codexDevicePage("https://auth.openai.com.example/device","");}catch(const std::exception&){blocked=true;}
+    check(blocked,"reject untrusted verification host");
     using namespace quota;
     using account::codex::addResetDetails;
     using account::codex::parseUsage;

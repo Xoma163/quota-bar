@@ -13,7 +13,7 @@ struct DeviceStartError : std::runtime_error {
 inline std::string deviceStartMessage(unsigned status,bool ru) {
     std::string text=ru?"Не удалось получить код входа":"Could not obtain a sign-in code";
     if(status) text+=" (HTTP "+std::to_string(status)+")";
-    return text+(ru?". Проверьте адрес и поддержку входа по коду Codex на сервере.":". Check the server address and support for Codex device authorization.");
+    return text+(ru?". Проверьте подключение к OpenAI и попробуйте снова.":". Check your connection to OpenAI and try again.");
 }
 bool signedIn();
 struct SignOutResult {

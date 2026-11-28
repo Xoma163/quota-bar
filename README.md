@@ -14,7 +14,6 @@ QuotaBar shows your weekly and five-hour Codex limits side by side. Turn on aler
 - Show one or both limits as a percentage, reset countdown, or reset date. The menu also shows available resets.
 - Set a low-quota threshold and choose recovery alerts separately for each limit.
 - Quota readings refresh at the interval you choose or when you refresh manually.
-- Use the official server or a custom HTTPS API with sign-in through OpenAI or the API itself.
 - Check for updates, install them in supported builds, or uninstall from Settings.
 
 **Download:**

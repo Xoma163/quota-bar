@@ -1,14 +1,14 @@
 {
   "title": ["QuotaBar — Settings", "QuotaBar — Настройки"],
   "tabs": [
-    {"id":"general", "label":["General","Общие"], "groups":["INDICATOR","BEHAVIOR","ABOUT","DANGER_ZONE"]},
-    {"id":"openai-codex", "label":["OpenAI Codex","OpenAI Codex"], "groups":["ACCOUNT","CONNECTION","QUOTA","NOTIFICATIONS"]}
+    {"id":"general", "label":["General","Общие"], "groups":["INDICATOR","BEHAVIOR","NETWORK"]},
+    {"id":"openai-codex", "label":["OpenAI Codex","OpenAI Codex"], "groups":["ACCOUNT","QUOTA","NOTIFICATIONS"]},
+    {"id":"about", "label":["About","О программе"], "groups":["ABOUT","DANGER_ZONE"]}
   ],
   "sections": [
-    {"id":"CONNECTION","label":["Connection","Подключение"],"rows":[
-      [{"id":"SERVER","type":"choice","label":["Server","Сервер"]}],
-      [{"id":"ROUTE_ADDRESS","type":"edit","label":["Address","Адрес"]}],
-      [{"id":"ROUTE_TEST","type":"button","label":["Test connection","Проверить связь"]},{"id":"ROUTE_SAVE","type":"button","label":["Apply","Применить"]}]
+    {"id":"NETWORK","label":["Network","Сеть"],"rows":[
+      [{"id":"PROXY_URL","type":"secret","label":["Proxy (HTTP or SOCKS5)","Прокси (HTTP или SOCKS5)"]}],
+      [{"id":"PROXY_SAVE","type":"footer","label":["Apply","Применить"]}]
     ]},
     {"id":"INDICATOR", "label":["Indicator","Индикатор"], "rows":[
       [{"id":"THEME", "type":"choice", "label":["Settings theme","Тема настроек"], "options":[["system","System default","Как в системе"],["dark","Dark","Тёмная"],["light","Light","Светлая"]]}],
@@ -28,7 +28,8 @@
     ]},
     {"id":"NOTIFICATIONS", "label":["Notify when quota recovers","Уведомлять при восстановлении квоты"], "rows":[
       [{"id":"RECOVER_WEEK", "type":"toggle", "label":["Weekly limit","Недельный лимит"]}],
-      [{"id":"RECOVER_FIVE", "type":"toggle", "label":["Five-hour limit","Пятичасовой лимит"]}]
+      [{"id":"RECOVER_FIVE", "type":"toggle", "label":["Five-hour limit","Пятичасовой лимит"]}],
+      [{"id":"CODEX_APPLY","type":"footer","label":["Apply","Применить"]}]
     ]},
     {"id":"ACCOUNT", "label":["Account","Аккаунт"], "rows":[
       [{"id":"EMAIL", "type":"value", "label":["",""]}],

@@ -26,28 +26,26 @@ with tempfile.TemporaryDirectory() as home:
             login = next(f for f in view['fields'] if f['id']=='LOGIN')
             assert login['enabled']==(mode=='rejected')
 
-    def route(cmd, vault='absent'):
+    def helper(cmd, vault='absent'):
         return json.loads(subprocess.check_output([sys.argv[1], cmd, '--form', '--privacy'],
                           env=dict(env, QB_FIXTURE_VAULT=vault)))
 
-    draft = 'api|https://gateway.example'
-    assert route('route-test='+draft)['notice']=='Connection succeeded.'
-    assert route('peek')['routeMode']=='official'
-    assert route('route-save='+draft, 'rejected')['routeMode']=='official'
-    assert route('route-save=api|http://insecure.example')['routeMode']=='official'
-    assert route('route-save='+draft)['routeAddress']=='https://gateway.example'
-    assert route('refresh')['routeMode']=='api'
-    assert route('route-save=api-openai|https://gateway.example')['routeMode']=='api-openai'
-    assert route('peek')['routeMode']=='api-openai'
-    assert route('route-save='+draft)['routeMode']=='api'
-    assert route('route-save=proxy|http://localhost:3128')['routeMode']=='api'
-    (folder/'connection.json').write_text(json.dumps(dict(mode='proxy',address='http://localhost:3128')))
-    assert route('peek')['routeAddress']==''
-    assert route('route-save=official|')['routeAddress']==''
-    result=route('login','login403')
+    legacy = folder / 'connection.json'
+    legacy.write_text('{broken')
+    assert not {'routeMode', 'routeAddress'}.intersection(helper('peek'))
+    legacy_config = json.dumps(dict(mode='api', address='https://legacy.example'))
+    legacy.write_text(legacy_config)
+    before = path.read_bytes()
+    for cmd in ('route-test', 'route-save'):
+        result = subprocess.run([sys.argv[1], cmd+'=api|https://gateway.example'], env=env, capture_output=True)
+        assert result.returncode != 0 and b'Unknown command' in result.stderr
+    result = helper('page-codex=threshold=5;route-save=api|https://gateway.example')
+    assert 'notice' in result and not result.get('applied')
+    assert legacy.read_text()==legacy_config and path.read_bytes()==before
+    result=helper('login','login403')
     assert result['signedIn'] and result['stale'] and not result['hasWeek']
     assert result['notice'].startswith('Signed in, but') and '403' in result['notice']
     assert 'private-fixture-response' not in str(result) and 'fixture-access' not in str(result)
-    assert 'notice' not in route('peek','login403')
+    assert 'notice' not in helper('peek','login403')
     path.write_text('{broken')
-    assert 'state.json' in route('refresh')['notice'] and path.read_text()=='{broken'
+    assert 'state.json' in helper('refresh')['notice'] and path.read_text()=='{broken'

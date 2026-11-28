@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "preferences.h"
+#include "../../src/global_proxy.h"
 #ifdef QUOTABAR_SPARKLE
 #import <Sparkle/Sparkle.h>
 #endif
@@ -89,7 +90,15 @@ static BOOL validState(NSDictionary* state, BOOL form) {
         command=@"uninstall-confirmed";
     }
 #ifdef QUOTABAR_SPARKLE
-    if ([command isEqual:@"updates"]) { [_updater checkForUpdates:nil]; return; }
+    if ([command isEqual:@"updates"]) {
+        // Sparkle owns its network session. Never bypass an explicit app proxy.
+        bool useSparkle=false;
+        try {useSparkle=proxysettings::load().empty();} catch(...) {}
+        if(useSparkle) {[_updater checkForUpdates:nil];return;}
+        NSAlert* alert=[NSAlert new];
+        alert.messageText=_ru?@"Установка через Sparkle с прокси QuotaBar пока недоступна. Проверим версию через прокси.":@"Sparkle cannot install updates through the QuotaBar proxy yet. The version check will use the proxy.";
+        [alert runModal];
+    }
 #endif
     if (_task) { if(![command isEqual:@"status"]) [_queued addObject:command]; return; }
     NSTask* task = [NSTask new];

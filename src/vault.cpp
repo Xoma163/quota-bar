@@ -1,16 +1,11 @@
 #include "vault.h"
-#include "route_win.h"
 #include <windows.h>
 #include <wincred.h>
 #include <memory>
 #include <stdexcept>
 
 namespace vault {
-std::wstring target() {
-    auto config=routewin::load();
-    auto account=route::credentialAccount(config);
-    return L"codex-quota-bar/"+std::wstring(account.begin(),account.end());
-}
+std::wstring target() { return L"codex-quota-bar/openai"; }
 
 std::string load() {
     PCREDENTIALW raw = nullptr;

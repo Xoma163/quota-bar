@@ -24,8 +24,8 @@ with tempfile.TemporaryDirectory() as home:
         return json.loads(subprocess.check_output([helper, command, '--form'], env=env))
 
     assert [f['id'] for f in run('peek')['fields']] == expected
-    assert 'ROUTE_TYPE' not in expected
-    assert run('route-test=proxy|http://127.0.0.1:80')['routeMode']=='official'
+    assert not set(expected).intersection({'CONNECTION','SERVER','ROUTE_ADDRESS','ROUTE_TEST'})
+    assert 'PROXY_URL' in expected
     form = run('peek')
     assert form['THEME']=='system'
     for theme in ('dark','light','system'):
@@ -34,6 +34,16 @@ with tempfile.TemporaryDirectory() as home:
     pages = {f['id']: f['tab'] for f in form['fields']}
     assert pages['FORMAT'] == pages['LANGUAGE'] == 'general'
     assert pages['EMAIL'] == pages['LIMIT'] == pages['THRESHOLD'] == 'openai-codex'
+    assert pages['VERSION'] == pages['UNINSTALL'] == 'about'
+    assert {f['tab'] for f in form['fields'] if f['kind']=='footer'} == {'general','openai-codex'}
+    assert 'ABOUT_APPLY' not in pages
+    before=(folder/'state.json').read_bytes()
+    assert 'notice' in run('page-general=THEME=light;threshold=60')
+    assert (folder/'state.json').read_bytes()==before
+    assert run('page-general=THEME=light;LANGUAGE=en')['applied']
+    assert run('peek')['THEME']=='light'
+    assert run('page-codex=threshold=55;RECOVER_WEEK=1')['applied']
+    assert run('peek')['threshold']==55
     assert run('LANGUAGE=ru')['russian']
     run('LIMIT=both')
     assert run('FORMAT=percent')['label'] == '5ч: 30% · Нед: 68%'

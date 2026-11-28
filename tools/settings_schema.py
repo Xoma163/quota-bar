@@ -29,6 +29,7 @@ assert sorted(order) == sorted(groups), 'Each section needs exactly one tab'
 schema['sections'] = [groups[g] for g in order]
 tab_for = {g: i for i,t in enumerate(tabs) for g in t['groups']}
 visibility = []
+footers = []
 height, row = 0, 0
 for section in schema['sections']:
     tab = tab_for[section['id']]
@@ -41,7 +42,10 @@ for section in schema['sections']:
             k, kind = f['id'], f['type']; field(f, kind, row)
             id = 'IDC_' + k
             visibility.append((tab,id))
-            if kind in ('choice','edit'): visibility.append((tab,id+'_LABEL'))
+            if kind == 'footer':
+                footers.append(id)
+                continue
+            if kind in ('choice','edit','secret'): visibility.append((tab,id+'_LABEL'))
             if kind == 'choice':
                 x = 45 if k == 'SERVER' else 90
                 block += [f'LTEXT "", {id}_LABEL, 8,{y+2},{x-9},11', f'COMBOBOX {id},{x},{y},{204-x},100,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP']
@@ -49,14 +53,19 @@ for section in schema['sections']:
                 block += [f'LTEXT "", {id}_LABEL, 8,{y},196,11', f'EDITTEXT {id},8,{y+12},196,27,ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP']
             elif kind == 'button':
                 block.append(f'PUSHBUTTON "",{id},{8+100*i},{y},96,16')
+            elif kind == 'secret':
+                block += [f'LTEXT "", {id}_LABEL, 8,{y},196,11', f'EDITTEXT {id},8,{y+12},196,14,ES_AUTOHSCROLL | WS_TABSTOP']
             elif kind == 'toggle': block.append(f'AUTOCHECKBOX "",{id},8,{y},196,12')
             elif kind == 'value': block.append(f'LTEXT "",{id},8,{y},196,12,SS_NOPREFIX | SS_ENDELLIPSIS')
             else: raise ValueError(kind)
-        y += {'choice':16,'edit':42,'button':18,'toggle':14,'value':14}[cells[0]['type']]
+        y += {'choice':16,'edit':42,'secret':29,'button':18,'toggle':14,'value':14,'footer':0}[cells[0]['type']]
     y += 3
     controls += [f'GROUPBOX "",IDC_{section["id"]},3,{first},206,{y-first}', *block]; y += 3
     height = max(height, y+2)
 controls.insert(0,'CONTROL "",IDC_TABS,"SysTabControl32",WS_TABSTOP,3,3,206,18')
+if footers:
+    controls.extend(f'PUSHBUTTON "",{cid},136,{height},68,16' for cid in footers)
+    height += 21
 write('settings_visibility.inc', '\n'.join(f'{{{t},{cid}}},' for t,cid in visibility))
 write('settings_layout.rcinc', f'IDD_SETTINGS DIALOGEX 0,0,212,{height}\nSTYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU\nEXSTYLE WS_EX_APPWINDOW\nCAPTION "QuotaBar"\nFONT 9,"Segoe UI"\nBEGIN\n' + '\n'.join(controls) + '\nEND\n')
 en, ru = schema['title']
@@ -65,7 +74,7 @@ write('settings_schema.h', '#pragma once\n#include <string_view>\nnamespace sche
     'struct Tab { const char *id,*en,*ru; }; inline constexpr Tab tabs[]{'+','.join('{'+','.join(map(literal,[t['id'],*t['label']]))+'}' for t in tabs)+'};\n' +
     'inline constexpr int fieldTabs[]{'+','.join(str(tab_for[s['id']]) for s in schema['sections'] for _ in range(1+sum(map(len,s['rows']))))+'};\n' +
     'inline constexpr Field fields[]{'+',\n'.join(records)+'};\ninline constexpr Option options[]{'+',\n'.join(options)+'};\n}\n')
-write('settings_bindings.inc', '\n'.join(f'{{"{f["id"]}", IDC_{f["id"]}{"_LABEL" if f.get("type") in ("choice","edit") else ""}}},' for section in schema['sections'] for f in [section,*[f for cells in section['rows'] for f in cells]])+'\n')
+write('settings_bindings.inc', '\n'.join(f'{{"{f["id"]}", IDC_{f["id"]}{"_LABEL" if f.get("type") in ("choice","edit","secret") else ""}}},' for section in schema['sections'] for f in [section,*[f for cells in section['rows'] for f in cells]])+'\n')
 root = Path(__file__).resolve().parents[1]
 header = (root / 'vendor/picojson.h').read_text(encoding='utf-8')
 notice = header.split('*/',1)[0].removeprefix('/*')

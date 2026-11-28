@@ -1,5 +1,6 @@
 #pragma once
 #include "menu.h"
+#include <map>
 
 class Preferences {
 public:
@@ -11,9 +12,6 @@ public:
 private:
     static INT_PTR CALLBACK procedure(HWND, UINT, WPARAM, LPARAM);
     HWND window_{};
-    void enableRoute(HWND);
-    enum Server { Official, Api, ApiOpenAI };
-    Server server_{Official};
-    bool routeLoaded_{}, signedIn_{}, busy_{}, testing_{};
-    UINT_PTR testId_{};
+    std::map<int,int> current_, drafts_;
+    bool demo_{true};
 };

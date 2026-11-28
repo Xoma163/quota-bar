@@ -1,8 +1,10 @@
 #include "http.h"
-#include "route_posix.h"
+#include "global_proxy.h"
 #include <curl/curl.h>
 #include <memory>
 #include <stdexcept>
+#include <cstdio>
+#include "release.h"
 
 namespace http {
 namespace {
@@ -16,7 +18,7 @@ size_t append(char* data, size_t size, size_t count, void* ctx) {
 }
 std::string ascii(const std::wstring& wide) { return {wide.begin(), wide.end()}; }
 Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& headers,
-                 const std::string& body, const route::Config* draft) {
+                 const std::string& body) {
     static const auto initialized = curl_global_init(CURL_GLOBAL_DEFAULT);
     if (initialized != CURLE_OK) throw std::runtime_error("Network initialization failed");
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> request(curl_easy_init(), curl_easy_cleanup);
@@ -26,13 +28,8 @@ Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& h
         if (curl_easy_setopt(h, option, value) != CURLE_OK) throw std::runtime_error("Network error");
     };
     auto destination = ascii(host);
-    if (destination == "auth.openai.com" || destination == "chatgpt.com") {
-        const auto& config = draft ? *draft : routeposix::active;
-        const auto endpoint = route::parse(config);
-        if (route::useGateway(config,destination=="chatgpt.com")) {
-            destination = endpoint.host + ":" + std::to_string(endpoint.port) + endpoint.prefix;
-        }
-    }
+    auto proxy=proxysettings::curlUrl(proxysettings::load());
+    if(!proxy.empty()) { set(CURLOPT_PROXY,proxy.c_str());set(CURLOPT_NOPROXY,""); }
     const auto url = "https://" + destination + ascii(path);
     auto header = ascii(headers);
     while (!header.empty() && (header.back() == '\r' || header.back() == '\n')) header.pop_back();
@@ -50,7 +47,7 @@ Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& h
     set(CURLOPT_NOSIGNAL, 1L);
     set(CURLOPT_USERAGENT, "QuotaBar/0.2");
     set(CURLOPT_WRITEFUNCTION, append);
-    set(CURLOPT_WRITEDATA, draft ? nullptr : &result.body);
+    set(CURLOPT_WRITEDATA, &result.body);
     if (!body.empty()) set(CURLOPT_POSTFIELDS, body.c_str());
     if (curl_easy_perform(h) != CURLE_OK) throw std::runtime_error("Network error");
     long status = 0;
@@ -60,15 +57,23 @@ Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& h
 }
 }
 Response send(const wchar_t* host, const wchar_t* path, const std::wstring& headers, const std::string& body) {
-    return perform(host, path, headers, body, nullptr);
+    return perform(host, path, headers, body);
 }
 }
 
-bool routeposix::test(const route::Config& draft) {
-    try {
-        const auto status = http::perform(L"chatgpt.com", L"/backend-api/wham/usage", {}, {}, &draft).status;
-        return status == 200 || status == 401;
-    } catch (const std::exception&) {
-        return false;
-    }
+#ifndef __APPLE__
+bool http::downloadUpdateAsset(const std::string& build,const std::string& name) {
+    if(release::number("build-"+build)<=0 || (name!="SHA256SUMS.txt" && name!="SHA256SUMS.sig" &&
+        name!="QuotaBar-linux-x64.tar.gz" && name!="QuotaBar-linux-arm64.tar.gz")) return false;
+    auto proxy=proxysettings::curlUrl(proxysettings::load());
+    if(proxy.empty()) return false; // Invoked only for a configured proxy; never retry directly.
+    auto url="https://github.com/Xoma163/quota-bar/releases/download/build-"+build+"/"+name;
+    std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> h(curl_easy_init(),curl_easy_cleanup);
+    if(!h) return false;
+    auto set=[&](CURLoption k,auto v){return curl_easy_setopt(h.get(),k,v)==CURLE_OK;};
+    return set(CURLOPT_PROXY,proxy.c_str()) && set(CURLOPT_NOPROXY,"") && set(CURLOPT_URL,url.c_str()) &&
+        set(CURLOPT_PROTOCOLS_STR,"https") && set(CURLOPT_REDIR_PROTOCOLS_STR,"https") && set(CURLOPT_FOLLOWLOCATION,1L) &&
+        set(CURLOPT_FAILONERROR,1L) && set(CURLOPT_TIMEOUT,180L) && set(CURLOPT_MAXFILESIZE_LARGE,curl_off_t(128*1024*1024)) &&
+        curl_easy_perform(h.get())==CURLE_OK;
 }
+#endif

@@ -6,7 +6,7 @@
 #include "menu.h"
 #include "settings.h"
 #include "signin_dialog.h"
-#include "route_win.h"
+#include "providers/codex/device_page.h"
 #include "poll_interval.h"
 #include "release.h"
 #include <shellapi.h>
@@ -125,7 +125,7 @@ void Application::refresh(bool login, bool manual) {
     loginCompleted_ = false;
     pending_ = std::async(std::launch::async, [this, login, ru = russian_] {
         if (login) account::signIn([this, ru](const std::string& code,const std::string& supplied,const std::string& complete, const account::Ready& ready) {
-            auto page=route::devicePage(routewin::load(),supplied,complete);
+            auto page=account::codex::codexDevicePage(supplied,complete);
             openUrl(nullptr, page, ru);
             return showSignInCode(window_, std::wstring(code.begin(), code.end()),page, ru, ready);
         }, [this] { return quitting_.load(); });

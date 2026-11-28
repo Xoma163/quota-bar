@@ -2,7 +2,6 @@
 #include "desktop.h"
 #include "http.h"
 #include "vault.h"
-#include "route_posix.h"
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -10,7 +9,10 @@
 #include <thread>
 #include <unistd.h>
 
-bool routeposix::test(const route::Config& draft) {return draft.mode=="api" && draft.address=="https://gateway.example";}
+#ifndef __APPLE__
+bool http::downloadUpdateAsset(const std::string&,const std::string&){std::abort();}
+#endif
+namespace proxysettings {void save(const std::string& raw){if(!raw.empty()) std::abort();}}
 namespace vault {
 std::string load() {
     auto mode=std::string_view(std::getenv("QB_FIXTURE_VAULT"));

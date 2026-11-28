@@ -1,5 +1,6 @@
 #include "http.h"
-#include "route_win.h"
+#include "global_proxy.h"
+#include "proxy_curl_win.h"
 #include <windows.h>
 #include <winhttp.h>
 #include <memory>
@@ -14,18 +15,14 @@ Handle checked(HINTERNET handle) {
 }
 
 Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& headers,
-                 const std::string& body, std::size_t limit, bool release, const route::Config* draft = nullptr) {
+                 const std::string& body, std::size_t limit, bool release) {
     std::wstring destination = host, target = path;
     INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT;
     DWORD access = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
-    if (destination == L"auth.openai.com" || destination == L"chatgpt.com") {
-        const auto config = draft ? *draft : routewin::load();
-        const auto endpoint = route::parse(config);
-        if (route::useGateway(config,destination==L"chatgpt.com")) {
-            destination.assign(endpoint.host.begin(), endpoint.host.end());
-            port = endpoint.port;
-            target.insert(0, std::wstring(endpoint.prefix.begin(), endpoint.prefix.end()));
-        }
+    const auto proxy = proxysettings::load();
+    if (!proxy.empty()) {
+        auto url = L"https://" + destination + L":" + std::to_wstring(port) + target;
+        return proxycurl::send(proxysettings::curlUrl(proxy), url, headers, body, limit, release);
     }
     auto session = checked(WinHttpOpen(L"QuotaBar/0.1", access, nullptr, nullptr, 0));
     if (!WinHttpSetTimeouts(session.get(), 8000, 8000, 10000, 15000) && release)
@@ -35,10 +32,7 @@ Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& h
                                               nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE));
     DWORD redirect = release ? WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     DWORD disabled = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
-    if ((release || draft) && !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof disabled))
-        throw std::runtime_error("Network error");
-    DWORD autologon = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
-    if (draft && !WinHttpSetOption(request.get(), WINHTTP_OPTION_AUTOLOGON_POLICY, &autologon, sizeof autologon))
+    if (release && !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof disabled))
         throw std::runtime_error("Network error");
     if (!WinHttpSetOption(request.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof redirect) ||
         !WinHttpSendRequest(request.get(), headers.c_str(), static_cast<DWORD>(headers.size()),
@@ -50,7 +44,6 @@ Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& h
                              nullptr, &status, &size, nullptr)) throw std::runtime_error("Invalid HTTP status");
     if (release && status != 200) throw std::runtime_error("Release download failed");
     Response response{static_cast<unsigned>(status), {}};
-    if (draft) return response;
     char chunk[8192];
     DWORD bytes;
     for (;;) {
@@ -78,13 +71,4 @@ std::string releaseAsset(const std::wstring& path, std::size_t limit) {
     return perform(L"github.com", path.c_str(), {}, {}, limit, true).body;
 }
 
-}
-
-bool routewin::test(const route::Config& draft) {
-    try {
-        const auto status = http::perform(L"chatgpt.com", L"/backend-api/wham/usage", {}, {}, 0, false, &draft).status;
-        return status == 200 || status == 401;
-    } catch (const std::exception&) {
-        return false;
-    }
 }
