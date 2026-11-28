@@ -54,9 +54,6 @@
     _commandText=nil; _commandMode=nil; _tabs=nil; _fields=nil;
     _window.contentView=[NSView new];
 }
-- (void)toggleCommand:(NSButton*)sender {
-    if(!_busy && sender.enabled) _commandText.editable=sender.state==NSControlStateValueOn;
-}
 - (void)saveCommand:(NSButton*)sender {
     if(_busy || !sender.enabled) return;
     BOOL enabled=_commandMode.state==NSControlStateValueOn;
@@ -72,12 +69,21 @@
         if(!utf8) throw std::runtime_error("invalid command encoding");
         usagecmd::save({bool(enabled),std::string(utf8,[draft lengthOfBytesUsingEncoding:NSUTF8StringEncoding])});
     } catch(...) {
+        if(sender==_commandMode) {
+            _commandMode.state=NSControlStateValueOn;
+            _commandText.editable=YES;
+        }
         NSAlert* alert=[NSAlert new];
         alert.messageText=_ru ? @"Не удалось сохранить настройки команды." : @"Could not save command settings.";
         [alert beginSheetModalForWindow:_window completionHandler:nil];
         return;
     }
     if(self.command) self.command(@"refresh");
+}
+- (void)toggleCommand:(NSButton*)sender {
+    if(_busy || !sender.enabled) return;
+    _commandText.editable=sender.state==NSControlStateValueOn;
+    if(!_commandText.editable) [self saveCommand:sender];
 }
 - (void)action:(NSControl*)sender {
     if(_busy || !sender.enabled) return;

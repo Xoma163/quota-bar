@@ -19,7 +19,7 @@ const std::string& string(const V& o,const char* k) { return o.get(k).get<std::s
 void invoke(Window*,const char*);
 void notice(Window*,const std::string&);
 
-void saveCommand(Window* ui) {
+void saveCommand(Window* ui, GtkToggleButton* unchecked=nullptr) {
     if(!ui->window || ui->busy || ui->modelBusy) return;
     GtkTextIter start,end;
     gtk_text_buffer_get_bounds(ui->commandDraft,&start,&end);
@@ -32,6 +32,7 @@ void saveCommand(Window* ui) {
     try {
         usagecmd::save(config);
     } catch(...) {
+        if(unchecked) gtk_toggle_button_set_active(unchecked,TRUE);
         notice(ui,ui->russian?"Не удалось сохранить настройки команды.":"Could not save command settings.");
         return;
     }
@@ -112,6 +113,7 @@ void render(Window* ui,const V& model) {
                 auto ui=static_cast<Window*>(data);
                 ui->commandEnabled=gtk_toggle_button_get_active(mode);
                 if(ui->commandEditor) gtk_widget_set_sensitive(ui->commandEditor,ui->commandEnabled && !ui->busy && !ui->modelBusy);
+                if(!ui->commandEnabled) saveCommand(ui,mode);
             }),ui);
         } else if(id=="COMMAND_SAVE") {
             item=gtk_button_new_with_label(caption);

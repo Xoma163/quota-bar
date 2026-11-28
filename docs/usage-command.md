@@ -8,7 +8,7 @@ Command mode replaces QuotaBar’s direct OpenAI usage requests. QuotaBar does n
 
 1. Open **Settings → OpenAI Codex → Usage source**, at the bottom of the tab.
 2. Check **Use a command instead of API requests** to unlock the editor. Enter a trusted command. Use `cmd.exe` syntax on Windows and `/bin/sh` syntax on macOS and Linux. Prefer absolute paths to scripts or executables.
-3. Click **Save command** to activate the mode. QuotaBar runs the saved command in the background without a terminal, on each scheduled or manual refresh. To switch back to the API, uncheck the box and save again.
+3. Click **Save command** to activate the mode. QuotaBar runs the saved command in the background without a terminal, on each scheduled or manual refresh. Unchecking the box saves the current text and switches back to the API immediately.
 
 Run only commands you trust. They run with your user permissions and can access your files. Do not put passwords or tokens in the saved command or its output.
 

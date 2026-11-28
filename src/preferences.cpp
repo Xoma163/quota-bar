@@ -252,7 +252,8 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         switch (LOWORD(wp)) {
         case IDC_COMMAND_MODE:
             EnableWindow(GetDlgItem(w, IDC_COMMAND_TEXT), IsDlgButtonChecked(w, IDC_COMMAND_MODE) == BST_CHECKED);
-            return TRUE;
+            if (IsDlgButtonChecked(w, IDC_COMMAND_MODE) == BST_CHECKED) return TRUE;
+            [[fallthrough]];
         case IDC_COMMAND_SAVE: {
             if (!self || self->demo_ || !self->commandLoaded_) return TRUE;
             const bool checked = IsDlgButtonChecked(w, IDC_COMMAND_MODE) == BST_CHECKED;
@@ -282,6 +283,10 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
                 usagecmd::save(config);
                 cmd = menu::Refresh;
             } catch (const std::exception&) {
+                if (id == IDC_COMMAND_MODE) {
+                    CheckDlgButton(w, IDC_COMMAND_MODE, BST_CHECKED);
+                    EnableWindow(GetDlgItem(w, IDC_COMMAND_TEXT), TRUE);
+                }
                 MessageBoxW(w, dialogText(w, L"Не удалось сохранить настройки команды.",
                                           L"Could not save command settings."), L"QuotaBar", MB_ICONWARNING);
             }
