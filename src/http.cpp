@@ -21,7 +21,7 @@ Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& h
     if (destination == L"auth.openai.com" || destination == L"chatgpt.com") {
         const auto config = draft ? *draft : routewin::load();
         const auto endpoint = route::parse(config);
-        if (config.mode == "api") {
+        if (route::useGateway(config,destination==L"chatgpt.com")) {
             destination.assign(endpoint.host.begin(), endpoint.host.end());
             port = endpoint.port;
             target.insert(0, std::wstring(endpoint.prefix.begin(), endpoint.prefix.end()));

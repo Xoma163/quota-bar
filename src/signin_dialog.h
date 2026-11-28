@@ -4,4 +4,4 @@
 #include <string>
 #include "account.h"
 
-bool showSignInCode(HWND owner, const std::wstring& code, bool russian, const account::Ready& ready);
+bool showSignInCode(HWND owner, const std::wstring& code, const std::string& url,bool russian, const account::Ready& ready);

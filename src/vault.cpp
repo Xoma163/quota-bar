@@ -8,8 +8,8 @@
 namespace vault {
 std::wstring target() {
     auto config=routewin::load();
-    if(config.mode!="api") return L"codex-quota-bar/openai";
-    return L"codex-quota-bar/server/"+std::wstring(config.address.begin(),config.address.end());
+    auto account=route::credentialAccount(config);
+    return L"codex-quota-bar/"+std::wstring(account.begin(),account.end());
 }
 
 std::string load() {

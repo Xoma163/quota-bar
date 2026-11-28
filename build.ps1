@@ -18,15 +18,47 @@ try {
         & $Zig rc /fo settings.res preferences.rc
         if ($LASTEXITCODE) { throw 'Dialog resource compilation failed.' }
     } finally { Pop-Location }
-    & $Zig c++ @flags @sources -municode '-Wl,--subsystem,windows' "$out/generated/settings.res" app.manifest -luser32 -lgdi32 -ladvapi32 -lshell32 -lwinhttp -lcomctl32 -lsensapi -ldwmapi -luxtheme @platformLibs -o "$out/QuotaBar.exe"
-    if ($LASTEXITCODE -ne 0) { throw 'QuotaBar build failed.' }
+    $status = 'failed'
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        & $Zig c++ @flags @sources -municode '-Wl,--subsystem,windows' "$out/generated/settings.res" app.manifest -luser32 -lgdi32 -ladvapi32 -lshell32 -lwinhttp -lcomctl32 -lsensapi -ldwmapi -luxtheme @platformLibs -o "$out/QuotaBar.exe"
+        if ($LASTEXITCODE -ne 0) { throw 'QuotaBar build failed.' }
+        $status = 'succeeded'
+    } finally {
+        $timer.Stop()
+        Write-Host ("[$Arch] QuotaBar.exe compile/link ${status}: {0:F2} seconds" -f $timer.Elapsed.TotalSeconds)
+    }
     if ($Test -or $BuildTests) {
-        & $Zig c++ @flags src/update.cpp tests/windows_update_fixture.cpp -lcrypt32 -o "$out/update_test.exe"
-        if ($LASTEXITCODE) { throw 'Updater fixture build failed.' }
-        & $Zig c++ @flags src/quota.cpp src/providers/codex/usage.cpp tests/quota_test.cpp -o "$out/quota_test.exe"
-        if ($LASTEXITCODE -ne 0) { throw 'Test build failed.' }
-        & $Zig c++ @flags src/account.cpp src/providers/codex/provider.cpp src/providers/codex/usage.cpp src/quota.cpp src/http_common.cpp tests/logout_test.cpp -o "$out/logout_test.exe"
-        if ($LASTEXITCODE -ne 0) { throw 'Logout test build failed.' }
+        $status = 'failed'
+        $timer.Restart()
+        try {
+            & $Zig c++ @flags src/update.cpp tests/windows_update_fixture.cpp -lcrypt32 -o "$out/update_test.exe"
+            if ($LASTEXITCODE) { throw 'Updater fixture build failed.' }
+            $status = 'succeeded'
+        } finally {
+            $timer.Stop()
+            Write-Host ("[$Arch] update_test.exe compile/link ${status}: {0:F2} seconds" -f $timer.Elapsed.TotalSeconds)
+        }
+        $status = 'failed'
+        $timer.Restart()
+        try {
+            & $Zig c++ @flags src/quota.cpp src/providers/codex/usage.cpp tests/quota_test.cpp -o "$out/quota_test.exe"
+            if ($LASTEXITCODE -ne 0) { throw 'Test build failed.' }
+            $status = 'succeeded'
+        } finally {
+            $timer.Stop()
+            Write-Host ("[$Arch] quota_test.exe compile/link ${status}: {0:F2} seconds" -f $timer.Elapsed.TotalSeconds)
+        }
+        $status = 'failed'
+        $timer.Restart()
+        try {
+            & $Zig c++ @flags src/account.cpp src/providers/codex/provider.cpp src/providers/codex/usage.cpp src/quota.cpp src/http_common.cpp tests/logout_test.cpp -o "$out/logout_test.exe"
+            if ($LASTEXITCODE -ne 0) { throw 'Logout test build failed.' }
+            $status = 'succeeded'
+        } finally {
+            $timer.Stop()
+            Write-Host ("[$Arch] logout_test.exe compile/link ${status}: {0:F2} seconds" -f $timer.Elapsed.TotalSeconds)
+        }
     }
     if ($Test) {
         $hostArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()

@@ -53,14 +53,14 @@ bool online() {
     return !known || (flags & kSCNetworkReachabilityFlagsReachable);
 }
 bool russian() { return [NSLocale.preferredLanguages.firstObject hasPrefix:@"ru"]; }
-bool presentCode(const std::string& code, bool ru, const account::Ready& ready) {
+bool presentCode(const std::string& code,const std::string& url, bool ru, const account::Ready& ready) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:[NSString stringWithUTF8String:account::activeProvider().deviceUrl]]];
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:[NSString stringWithUTF8String:url.c_str()]]];
     [NSApp activateIgnoringOtherApps:YES];
     NSAlert* alert = [NSAlert new];
     alert.messageText = [NSString stringWithUTF8String:code.c_str()];
-    alert.informativeText = [NSString stringWithFormat:(ru ? @"Введите код на странице %s. После подтверждения окно закроется само." : @"Enter this code at %s. This window closes automatically after confirmation."), account::activeProvider().deviceUrl];
+    alert.informativeText = [NSString stringWithFormat:(ru ? @"Введите код на странице %s. После подтверждения окно закроется само." : @"Enter this code at %s. This window closes automatically after confirmation."), url.c_str()];
     [alert addButtonWithTitle:ru ? @"Копировать код" : @"Copy code"];
     [alert addButtonWithTitle:ru ? @"Отмена" : @"Cancel"];
     NSTimer* timer = [NSTimer timerWithTimeInterval:0.2 repeats:YES block:^(NSTimer*) {

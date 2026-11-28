@@ -4,16 +4,16 @@
 namespace desktop {
 bool online() { return g_network_monitor_get_network_available(g_network_monitor_get_default()); }
 bool russian() { return g_str_has_prefix(g_get_language_names()[0], "ru"); }
-bool presentCode(const std::string& code, bool ru, const account::Ready& ready) {
+bool presentCode(const std::string& code,const std::string& url, bool ru, const account::Ready& ready) {
     if (!gtk_init_check(nullptr, nullptr)) return false;
     auto dialog = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE, "%s", code.c_str());
     gtk_window_set_title(GTK_WINDOW(dialog), "QuotaBar");
     gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), ru ?
         "Введите код на странице %s. После подтверждения окно закроется само." :
-        "Enter this code at %s. This window closes automatically after confirmation.", account::activeProvider().deviceUrl);
+        "Enter this code at %s. This window closes automatically after confirmation.", url.c_str());
     gtk_dialog_add_buttons(GTK_DIALOG(dialog), ru ? "Копировать код" : "Copy code", 1,
                            ru ? "Отмена" : "Cancel", GTK_RESPONSE_CANCEL, nullptr);
-    g_app_info_launch_default_for_uri(account::activeProvider().deviceUrl, nullptr, nullptr);
+    g_app_info_launch_default_for_uri(url.c_str(), nullptr, nullptr);
     int result;
     struct Watch { GtkDialog* dialog; const account::Ready& ready; } watch{GTK_DIALOG(dialog), ready};
     guint timer = g_timeout_add(200, [](gpointer data) -> gboolean {

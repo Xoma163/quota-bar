@@ -14,6 +14,18 @@
 namespace {
 using Choice = std::pair<int, std::wstring>;
 constexpr UINT routeResult = WM_APP + 71;
+LRESULT CALLBACK addressKeys(HWND w, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR) {
+    if (msg == WM_KEYDOWN && (wp == 'A' || wp == 'V') && (GetKeyState(VK_CONTROL) < 0) &&
+        GetKeyState(VK_SHIFT) >= 0 && GetKeyState(VK_MENU) >= 0) {
+        if (wp == 'A') SendMessageW(w, EM_SETSEL, 0, -1);
+        else SendMessageW(w, WM_PASTE, 0, 0);
+        return 0;
+    }
+    if (msg == WM_CHAR && (wp == 0x01 || wp == 0x16) &&
+        GetKeyState(VK_SHIFT) >= 0 && GetKeyState(VK_MENU) >= 0) return 0;
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(w, addressKeys, id);
+    return DefSubclassProc(w, msg, wp, lp);
+}
 const wchar_t* routeText(HWND w, const wchar_t* ru, const wchar_t* en) {
     return GetPropW(w,L"QuotaBar.Russian") ? ru : en;
 }
@@ -159,7 +171,7 @@ void Preferences::applyMenuTheme() {
 void Preferences::enableRoute(HWND w) {
     // Disable the inputs, not their captions: Win32 embosses disabled static text.
     for(int id : {IDC_ROUTE_ADDRESS,IDC_ROUTE_TEST})
-        EnableWindow(GetDlgItem(w,id),custom_ && !testing_);
+        EnableWindow(GetDlgItem(w,id),server_!=Official && !testing_);
     InvalidateRect(GetDlgItem(w,IDC_ROUTE_ADDRESS_LABEL),nullptr,TRUE);
     EnableWindow(GetDlgItem(w,IDC_SERVER),!testing_);
     EnableWindow(GetDlgItem(w,IDC_ROUTE_SAVE),!busy_ && !testing_);
@@ -168,6 +180,7 @@ void Preferences::enableRoute(HWND w) {
 INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) {
         SetWindowLongPtrW(w, DWLP_USER, lp);
+        SetWindowSubclass(GetDlgItem(w, IDC_ROUTE_ADDRESS), addressKeys, 1, 0);
         SendDlgItemMessageW(w,IDC_UNINSTALL,BM_SETSTYLE,BS_OWNERDRAW,FALSE);
         applyTheme(w,settings::read(L"theme",0));
         selectPage(w,0);
@@ -202,7 +215,7 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         const bool input=msg==WM_CTLCOLORLISTBOX || msg==WM_CTLCOLOREDIT;
         HDC dc=reinterpret_cast<HDC>(wp);
         SetDCBrushColor(dc,input?darkControl:darkBg); SetBkColor(dc,input?darkControl:darkBg); SetTextColor(dc,darkText);
-        if(msg==WM_CTLCOLORSTATIC && self && (!self->custom_ || self->testing_)) {
+        if(msg==WM_CTLCOLORSTATIC && self && (self->server_==Official || self->testing_)) {
             int id=GetDlgCtrlID(reinterpret_cast<HWND>(lp));
             if(id==IDC_ROUTE_ADDRESS_LABEL) SetTextColor(dc,RGB(176,176,176));
         }
@@ -235,7 +248,7 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         auto index = SendMessageW(box, CB_GETCURSEL, 0, 0);
         if(self && LOWORD(wp)==IDC_SERVER) {
             if(index!=CB_ERR) {
-                self->custom_=SendMessageW(box,CB_GETITEMDATA,index,0)==1;
+                self->server_=static_cast<Server>(SendMessageW(box,CB_GETITEMDATA,index,0));
                 self->enableRoute(w);
             }
             return TRUE;
@@ -250,14 +263,14 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         case IDC_ROUTE_TEST:
         case IDC_ROUTE_SAVE: {
             const bool test=LOWORD(wp)==IDC_ROUTE_TEST;
-            if(!self || !self->routeLoaded_ || self->testing_ || (test ? !self->custom_ : self->busy_)) return TRUE;
+            if(!self || !self->routeLoaded_ || self->testing_ || (test ? self->server_==Official : self->busy_)) return TRUE;
             if(!test && self->signedIn_) {
                 MessageBoxW(w,routeText(w,L"Чтобы изменить сервер, сначала выйдите из аккаунта.",L"Sign out before changing the server."),L"QuotaBar",MB_ICONINFORMATION);
                 return TRUE;
             }
             route::Config draft;
-            if(self->custom_) {
-                draft.mode="api";
+            if(self->server_!=Official) {
+                draft.mode=self->server_==ApiOpenAI ? "api-openai" : "api";
                 HWND edit=GetDlgItem(w,IDC_ROUTE_ADDRESS);
                 std::wstring address(GetWindowTextLengthW(edit)+1,0);
                 address.resize(GetWindowTextW(edit,address.data(),static_cast<int>(address.size())));
@@ -282,10 +295,14 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
                 }
                 return TRUE;
             }
-            if(draft.mode=="api") {
-                std::wstring warning=routeText(w,L"Токены входа, выданные через этот сервер, будут отправляться на него. Вы доверяете этому серверу?",L"Login tokens issued through this server will be sent to it. Do you trust this server?");
+            if(self->server_!=Official) {
+                std::wstring warning=draft.mode=="api-openai"
+                    ? routeText(w,L"Выбранный сервер получит ваш токен доступа OpenAI, но не токен обновления. Доверяйте только знакомому серверу. Нажмите ОК, чтобы продолжить.",
+                                  L"The selected server will receive your OpenAI access token, but not your refresh token. Select OK only if you trust this server.")
+                    : routeText(w,L"Выбранный сервер получит токены входа, которые он выдал. Нажмите ОК, только если вы доверяете этому серверу.",
+                                  L"The selected server will receive the login tokens it issued. Select OK only if you trust this server.");
                 warning+=L"\n\n"+wideText(draft.address.c_str());
-                if(MessageBoxW(w,warning.c_str(),L"QuotaBar",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES || self->window_!=w || self->busy_ || self->signedIn_) return TRUE;
+                if(MessageBoxW(w,warning.c_str(),L"QuotaBar",MB_OKCANCEL|MB_DEFBUTTON2|MB_ICONWARNING)!=IDOK || self->window_!=w || self->busy_ || self->signedIn_) return TRUE;
             }
             try { routewin::save(draft); }
             catch(const std::exception&) { MessageBoxW(w,routeText(w,L"Не удалось сохранить настройки подключения.",L"Could not save connection settings."),L"QuotaBar",MB_ICONERROR); }
@@ -340,10 +357,12 @@ void Preferences::sync(const menu::State& s) {
         route::Config saved;
         try { saved=routewin::load(); } catch(const std::exception&) { invalidAddress(window_); }
         if(!window_) return;
-        custom_=saved.mode!="official";
-        set(IDC_ROUTE_ADDRESS,saved.mode=="api" ? wideText(saved.address.c_str()) : L"");
+        server_=saved.mode=="api-openai" ? ApiOpenAI : saved.mode=="api" ? Api : Official;
+        set(IDC_ROUTE_ADDRESS,server_!=Official ? wideText(saved.address.c_str()) : L"");
     }
-    choices(ctl(IDC_SERVER),{{0,tr(L"Официальный",L"Official")},{1,tr(L"Свой",L"Custom")}},custom_);
+    choices(ctl(IDC_SERVER),{{Official,tr(L"Официальный",L"Official")},
+                             {Api,tr(L"Свой API: вход через API",L"Custom API: API login")},
+                             {ApiOpenAI,tr(L"Свой API: вход через OpenAI",L"Custom API: OpenAI login")}},server_);
     busy_=s.busy;
     signedIn_=s.signedIn && !s.demo;
     if(testing_) set(IDC_ROUTE_TEST,tr(L"Проверка…",L"Testing…"));

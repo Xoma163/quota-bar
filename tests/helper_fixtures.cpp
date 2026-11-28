@@ -35,7 +35,7 @@ Response send(const wchar_t*,const wchar_t* path,const std::wstring&,const std::
 namespace desktop {
 bool russian() { return false; }
 bool online() { return true; }
-bool presentCode(const std::string&,bool,const account::Ready&) { std::abort(); }
+bool presentCode(const std::string&,const std::string&,bool,const account::Ready&) { std::abort(); }
 void notify(const std::string&) { std::abort(); }
 }
 int linuxPreferences() { std::abort(); }

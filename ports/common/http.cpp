@@ -29,7 +29,7 @@ Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& h
     if (destination == "auth.openai.com" || destination == "chatgpt.com") {
         const auto& config = draft ? *draft : routeposix::active;
         const auto endpoint = route::parse(config);
-        if (config.mode == "api") {
+        if (route::useGateway(config,destination=="chatgpt.com")) {
             destination = endpoint.host + ":" + std::to_string(endpoint.port) + endpoint.prefix;
         }
     }

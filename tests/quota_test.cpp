@@ -18,6 +18,18 @@ void check(bool condition, const char* message) {
 int main() {
     auto api=route::parse({"api","https://gateway.example:8443/codex/"});
     check(api.host=="gateway.example" && api.port==8443 && api.prefix=="/codex", "gateway path mapping");
+    route::Config gw{"api","https://gateway.example:8443/team/"};
+    check(route::devicePage(gw,"")=="https://gateway.example:8443/team/codex/device","gateway device page");
+    check(route::devicePage(gw,"https://auth.openai.com/codex/device")=="https://auth.openai.com/codex/device","official verification issuer");
+    bool blocked=false;try{route::devicePage(gw,"https://unrelated.example/device");}catch(const std::exception&){blocked=true;}
+    check(blocked,"untrusted device verification host");
+    route::Config split{"api-openai",gw.address};
+    check(route::useGateway(gw,false) && route::useGateway(gw,true),"gateway handles both API and auth");
+    check(!route::useGateway(split,false) && route::useGateway(split,true),"keep OpenAI OAuth off the usage gateway");
+    check(route::devicePage(split,"")=="https://auth.openai.com/codex/device","split mode device login issuer");
+    blocked=false;try{route::devicePage(split,"https://gateway.example:8443/device");}catch(const std::exception&){blocked=true;}
+    check(blocked,"gateway cannot impersonate OpenAI login issuer");
+    check(route::credentialAccount(gw)!=route::credentialAccount(split) && route::credentialAccount(split)!=route::credentialAccount({}),"keep all credential namespaces distinct");
     bool obsolete=false; try{route::parse({"proxy","https://localhost"});}catch(const std::exception&){obsolete=true;}
     check(obsolete,"obsolete proxy must not become an API route");
     for(auto url:{"http://gw","https://user:secret@gw","https://gw?token=x","https://gw:0","https://gw/a/../b","https://gw\r\n"}) {

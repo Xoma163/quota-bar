@@ -8,8 +8,8 @@ struct Window {
     GtkWidget *window{}, *body{};
     std::string executable = std::filesystem::read_symlink("/proc/self/exe").string();
     bool busy{}, russian{};
-    bool routeReady{}, custom{}, signedIn{}, modelBusy{};
-    std::string routeAddress;
+    bool routeReady{}, signedIn{}, modelBusy{};
+    std::string routeMode="official", routeAddress;
     GtkWidget *address{}, *test{};
     guint retry{};
 };
@@ -28,7 +28,7 @@ void render(Window* ui,const V& model) {
     ui->modelBusy=model.get("busy")==V(true);
     if(!ui->routeReady && model.get("routeMode").is<std::string>() && model.get("routeAddress").is<std::string>()) {
         const auto& mode=string(model,"routeMode");
-        ui->custom=mode=="api" || mode=="proxy";
+        ui->routeMode=mode=="api-openai"?mode:(mode=="api" || mode=="proxy"?"api":"official");
         ui->routeAddress=mode=="proxy"?"":string(model,"routeAddress"); ui->routeReady=true;
     }
     auto settings=gtk_settings_get_default();
@@ -86,12 +86,13 @@ void render(Window* ui,const V& model) {
                 item=gtk_combo_box_text_new(); auto combo=GTK_COMBO_BOX_TEXT(item);
                 if(id=="SERVER") {
                     gtk_combo_box_text_append(combo,"official",ui->russian?"Официальный":"Official");
-                    gtk_combo_box_text_append(combo,"custom",ui->russian?"Другой":"Custom");
-                    gtk_combo_box_set_active_id(GTK_COMBO_BOX(item),ui->custom?"custom":"official");
+                    gtk_combo_box_text_append(combo,"api",ui->russian?"Свой API: вход через API":"Custom API: API login");
+                    gtk_combo_box_text_append(combo,"api-openai",ui->russian?"Свой API: вход через OpenAI":"Custom API: OpenAI login");
+                    gtk_combo_box_set_active_id(GTK_COMBO_BOX(item),ui->routeMode.c_str());
                     g_signal_connect(item,"changed",G_CALLBACK(+[](GtkComboBox* box,Window* ui){
                         auto value=gtk_combo_box_get_active_id(box); if(!value) return;
-                        ui->custom=std::string_view(value)=="custom";
-                        auto enabled=ui->custom && !ui->modelBusy;
+                        ui->routeMode=value;
+                        auto enabled=ui->routeMode!="official" && !ui->modelBusy;
                         if(ui->address) gtk_widget_set_sensitive(ui->address,enabled);
                         if(ui->test) gtk_widget_set_sensitive(ui->test,enabled);
                     }),ui);
@@ -111,7 +112,7 @@ void render(Window* ui,const V& model) {
             g_object_set_data_full(G_OBJECT(item),"command",g_strdup(id=="ROUTE_TEST"?"route-test":id=="ROUTE_SAVE"?"route-save":string(f,"command").c_str()),g_free);
             g_signal_connect(item,"clicked",G_CALLBACK(click),ui);
         }
-        if(id=="ROUTE_ADDRESS" || id=="ROUTE_TEST") enabled=ui->custom && !ui->modelBusy;
+        if(id=="ROUTE_ADDRESS" || id=="ROUTE_TEST") enabled=ui->routeMode!="official" && !ui->modelBusy;
         if(id=="ROUTE_SAVE") enabled=!ui->modelBusy;
         gtk_widget_set_sensitive(item,enabled);
         gtk_box_pack_start(GTK_BOX(row),item,TRUE,TRUE,0);
@@ -128,23 +129,28 @@ void invoke(Window* ui,const char* cmd) {
     std::string routeCommand;
     if(std::string_view(cmd)=="route-test" || std::string_view(cmd)=="route-save") {
         bool save=std::string_view(cmd)=="route-save", ru=ui->russian;
-        if(ui->modelBusy || (!save && !ui->custom)) return;
+        bool custom=ui->routeMode!="official";
+        if(ui->modelBusy || (!save && !custom)) return;
         if(save && ui->signedIn) {
             notice(ui,ru?"Сначала выйдите из аккаунта, чтобы изменить сервер.":"Sign out before changing the server."); return;
         }
-        if(ui->custom && ui->routeAddress.find_first_of("@?#|\r\n")!=std::string::npos) {
+        if(custom && ui->routeAddress.find_first_of("@?#|\r\n")!=std::string::npos) {
             notice(ui,ru?"Укажите адрес без учётных данных, параметров или фрагмента.":"Enter an address without credentials, query parameters, or fragments."); return;
         }
-        if(save && ui->custom) {
-            auto d=gtk_message_dialog_new(GTK_WINDOW(ui->window),GTK_DIALOG_MODAL,GTK_MESSAGE_WARNING,GTK_BUTTONS_NONE,"%s",ru?
-                "Свой API-сервер будет получать данные авторизации. Используйте только доверенный сервер.":
-                "The custom API server will receive authentication credentials. Only use a server you trust.");
+        if(save && custom) {
+            const char* warning=ui->routeMode=="api-openai" ? (ru?
+                "На указанный адрес будет отправлен токен доступа OpenAI, но не токен обновления.":
+                "This URL will receive your OpenAI access token, but not your refresh token.") : (ru?
+                "На указанный адрес будут отправлены данные авторизации.":
+                "This URL will receive your authentication credentials.");
+            auto d=gtk_message_dialog_new(GTK_WINDOW(ui->window),GTK_DIALOG_MODAL,GTK_MESSAGE_WARNING,GTK_BUTTONS_NONE,"%s",warning);
+            gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),"%s",ui->routeAddress.c_str());
             gtk_dialog_add_buttons(GTK_DIALOG(d),ru?"Отмена":"Cancel",GTK_RESPONSE_CANCEL,ru?"Доверять и применить":"Trust and apply",GTK_RESPONSE_ACCEPT,nullptr);
             gtk_dialog_set_default_response(GTK_DIALOG(d),GTK_RESPONSE_CANCEL);
             int answer=gtk_dialog_run(GTK_DIALOG(d)); gtk_widget_destroy(d);
             if(answer!=GTK_RESPONSE_ACCEPT || !ui->window) return;
         }
-        routeCommand=std::string(cmd)+"="+(ui->custom?"api":"official")+"|"+(ui->custom?ui->routeAddress:"");
+        routeCommand=std::string(cmd)+"="+ui->routeMode+"|"+(custom?ui->routeAddress:"");
         cmd=routeCommand.c_str();
     }
     if(std::string_view(cmd)=="github") {g_app_info_launch_default_for_uri("https://github.com/Xoma163/quota-bar",nullptr,nullptr);return;}

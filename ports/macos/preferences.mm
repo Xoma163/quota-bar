@@ -12,20 +12,38 @@
     NSTabView* _tabs;
     NSPopUpButton* _server;
     NSTextField* _address;
+    id _addressKeyMonitor;
     NSButton *_test, *_save;
     BOOL _busy, _signedIn, _ru;
 }
 - (NSWindow*)window { return _window; }
+- (void)dealloc {
+    if(_addressKeyMonitor) [NSEvent removeMonitor:_addressKeyMonitor];
+}
 - (void)show {
     if (!_window) {
         _window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,396,450)
             styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
         _window.releasedWhenClosed=NO; _window.title=@"QuotaBar"; [_window center];
+        __weak QBPreferences* weakSelf=self;
+        _addressKeyMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent*(NSEvent* event) {
+            QBPreferences* prefs=weakSelf;
+            if(!prefs || event.window!=prefs->_window || !prefs->_window.isKeyWindow) return event;
+            NSText* editor=prefs->_address.currentEditor;
+            if(!editor || prefs->_window.firstResponder!=editor || !prefs->_address.enabled) return event;
+            auto modifiers=event.modifierFlags & (NSEventModifierFlagDeviceIndependentFlagsMask & ~NSEventModifierFlagCapsLock);
+            if(modifiers!=NSEventModifierFlagCommand && modifiers!=NSEventModifierFlagControl) return event;
+            NSString* key=event.charactersIgnoringModifiers.lowercaseString;
+            if([key isEqualToString:@"a"]) [editor selectAll:nil];
+            else if([key isEqualToString:@"v"]) [editor paste:nil];
+            else return event;
+            return nil;
+        }];
     }
     [NSApp activateIgnoringOtherApps:YES]; [_window makeKeyAndOrderFront:nil];
 }
 - (void)enableRoute {
-    BOOL custom=_server.indexOfSelectedItem==1;
+    BOOL custom=_server.indexOfSelectedItem>0;
     _server.enabled=!_busy;
     _address.enabled=_test.enabled=custom && !_busy;
     _save.enabled=!_busy;
@@ -35,23 +53,26 @@
     if(sender==_address) return;
     if(sender==_test || sender==_save) {
         if(!sender.enabled || !self.command) return;
-        BOOL test=sender==_test, custom=_server.indexOfSelectedItem==1;
+        BOOL test=sender==_test, custom=_server.indexOfSelectedItem>0;
         if(!test && _signedIn) {
             NSAlert* alert=[NSAlert new];
             alert.messageText=_ru ? @"Сначала выйдите из аккаунта, чтобы сменить сервер." : @"Sign out before changing servers.";
             [alert runModal]; return;
         }
-        NSString* mode=custom ? @"api" : @"official";
+        NSString* mode=_server.selectedItem.representedObject;
         NSString* address=custom ? _address.stringValue : @"";
         if ([address rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"@?#|\r\n"]].location!=NSNotFound) {
             NSAlert* alert=[NSAlert new];
             alert.messageText=_ru ? @"Укажите адрес без учётных данных, параметров или фрагмента." : @"Enter an address without credentials, query parameters, or fragments.";
             [alert runModal]; return;
         }
-        if(!test && [mode isEqual:@"api"]) {
+        if(!test && custom) {
             auto alert=[[NSAlert alloc] init]; alert.alertStyle=NSAlertStyleWarning;
             alert.messageText=_ru ? @"Вы доверяете этому серверу?" : @"Do you trust this server?";
             NSString* warning=_ru ? @"Токены входа, выданные через этот сервер, будут отправляться на него." : @"Login tokens issued through this server will be sent to it.";
+            if([mode isEqual:@"api-openai"]) warning=_ru ?
+                @"Этот сервер получит только токен доступа OpenAI. Токен обновления отправляется только в OpenAI." :
+                @"This gateway will receive only your OpenAI access token. Your refresh token is sent only to OpenAI.";
             alert.informativeText=[NSString stringWithFormat:@"%@\n\n%@",warning,address];
             [alert addButtonWithTitle:_ru ? @"Отмена" : @"Cancel"];
             [alert addButtonWithTitle:_ru ? @"Применить" : @"Apply"];
@@ -71,11 +92,12 @@
     _busy=[model[@"busy"] boolValue]; _signedIn=[model[@"signedIn"] boolValue]; _ru=[model[@"russian"] boolValue];
     if(!fields || !_window) return;
     if([_fields isEqual:fields]) { [self enableRoute]; return; }
-    NSString* mode=model[@"routeMode"];
-    BOOL custom=_server ? _server.indexOfSelectedItem==1 : ([mode isEqual:@"api"] || [mode isEqual:@"proxy"]);
+    NSString* mode=_server.selectedItem.representedObject ?: model[@"routeMode"];
+    BOOL hasApiAddress=[mode isEqual:@"api"] || [mode isEqual:@"api-openai"];
+    if([mode isEqual:@"proxy"]) mode=@"api";
     NSText* editor=_address.currentEditor;
     NSRange selection=editor ? editor.selectedRange : NSMakeRange(NSNotFound,0);
-    NSString* address=editor.string ?: _address.stringValue ?: ([mode isEqual:@"api"] ? model[@"routeAddress"] : nil) ?: @"";
+    NSString* address=editor.string ?: _address.stringValue ?: (hasApiAddress ? model[@"routeAddress"] : nil) ?: @"";
     _fields=fields; _window.title=model[@"title"];
     NSString* selected=_tabs.selectedTabViewItem.identifier;
     _tabs=[[NSTabView alloc] initWithFrame:NSMakeRect(0,0,424,360)];
@@ -100,8 +122,13 @@
             auto label=[NSTextField labelWithString:caption]; label.frame=NSMakeRect(12,y+2,164,21); [page addSubview:label];
             auto box=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(180,y,205,24) pullsDown:NO];
             if([key isEqual:@"SERVER"]) {
-                _server=box; [box addItemsWithTitles:_ru ? @[@"Официальный",@"Другой"] : @[@"Official",@"Custom"]];
-                [box selectItemAtIndex:custom ? 1 : 0];
+                _server=box; [box addItemsWithTitles:_ru ? @[@"Официальный",@"Свой API: вход через API",@"Свой API: вход через OpenAI"] :
+                    @[@"Official",@"Custom API: API login",@"Custom API: OpenAI login"]];
+                NSArray* modes=@[@"official",@"api",@"api-openai"];
+                for(NSInteger i=0;i<box.numberOfItems;++i) {
+                    [box itemAtIndex:i].representedObject=modes[i];
+                    if([modes[i] isEqual:mode]) [box selectItemAtIndex:i];
+                }
             } else for(NSDictionary* opt in f[@"options"]) {
                 [box addItemWithTitle:opt[@"text"]]; box.lastItem.representedObject=opt[@"command"];
                 if([opt[@"command"] isEqual:f[@"value"]]) [box selectItem:box.lastItem];

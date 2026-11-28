@@ -8,6 +8,15 @@ See how much quota you have left with your AI provider without opening a browser
 
 QuotaBar shows your weekly and five-hour Codex limits side by side. Turn on alerts to know when you’re running low or when your quota recovers.
 
+**Features:**
+
+- Native indicator on the Windows taskbar, macOS menu bar, and GNOME and KDE Plasma panels.
+- Show one or both limits as a percentage, reset countdown, or reset date. The menu also shows available resets.
+- Set a low-quota threshold and choose recovery alerts separately for each limit.
+- Quota readings refresh at the interval you choose or when you refresh manually.
+- Use the official server or a custom HTTPS API with sign-in through OpenAI or the API itself.
+- Check for updates, install them in supported builds, or uninstall from Settings.
+
 **Download:**
 
 <div style="display:flex;align-items:center;gap:5px;white-space:nowrap"><img src="docs/icons/windows.svg" width="16" height="16" alt="" style="display:inline-block;margin:0"> <span><strong>Windows</strong> — <a href="https://github.com/Xoma163/quota-bar/releases/latest/download/QuotaBar-windows-x64.exe">x64</a> · <a href="https://github.com/Xoma163/quota-bar/releases/latest/download/QuotaBar-windows-arm64.exe">ARM64</a></span></div>
@@ -19,10 +28,6 @@ On Windows, just run the `.exe`. On Linux, follow the [GNOME and KDE installatio
 If macOS won’t open QuotaBar, see the [Mac first-launch guide](ports/macos/INSTALL.md).
 
 ## Menu and settings
-
-In OpenAI Codex → Connection, choose the official server or enter a compatible HTTPS API server address. Testing the connection sends no token. Sign out before changing servers. This setting does not affect your browser or GitHub updates.
-
-In General → Check for updates, Windows offers to download the build and restart the widget. macOS builds with Sparkle and signed per-user Linux installations can also install updates. Use the package manager for system packages. To uninstall, open General → Danger Zone.
 
 <details>
 <summary>Windows</summary>
@@ -45,6 +50,8 @@ In General → Check for updates, Windows offers to download the build and resta
 | ![Indicator settings on macOS](docs/screenshots/macos-general.png) | ![Quota settings on macOS](docs/screenshots/macos-codex.png) |
 
 </details>
+
+## About the project
 
 QuotaBar is an independent project and is not affiliated with OpenAI.
 

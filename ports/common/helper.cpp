@@ -252,11 +252,14 @@ Object run(const std::string& command) {
     } else if (!refresh && command != "status") throw std::runtime_error("Unknown command");
 
     auto next = number(state, "next");
+    std::string loginNotice;
     auto seconds=polling::validated(number(state,"interval",10))*60;
     if(command=="status" && number(state,"failed") && number(state,"failure")==health::Offline && desktop::online()) refresh=true;
     if (refresh || now >= next || next > now + seconds) {
         try {
-            if (command == "login") account::signIn([ru](const std::string& code, const account::Ready& ready) { return desktop::presentCode(code, ru, ready); }, [] { return false; });
+            if (command == "login") account::signIn([ru](const std::string& code,const std::string& supplied, const account::Ready& ready) {
+                return desktop::presentCode(code,route::devicePage(routeposix::active,supplied),ru,ready);
+            }, [] { return false; });
             bool signedIn = account::signedIn();
             put(state, "signedIn", signedIn);
             if (signedIn) {
@@ -281,6 +284,7 @@ Object run(const std::string& command) {
                 }
             } else { clearAccount(state); }
         } catch (const std::exception& e) {
+            if(auto start=dynamic_cast<const account::DeviceStartError*>(&e)) loginNotice=account::deviceStartMessage(start->status,ru);
             put(state,"failed",1);
             auto failure=health::classify(e.what(),desktop::online()); put(state,"failure",failure);
             if(failure==health::Connection) seconds=std::min(seconds,60);
@@ -293,7 +297,9 @@ Object run(const std::string& command) {
         put(state, "next", next);
     } else if (command == "status") return view(state, now, false);
     writeState(path, state);
-    return view(state, std::time(nullptr), false);
+    auto result=view(state,std::time(nullptr),false);
+    if(!loginNotice.empty()) result["notice"]=Value(loginNotice);
+    return result;
 }
 }
 

@@ -12,6 +12,8 @@ private:
     static INT_PTR CALLBACK procedure(HWND, UINT, WPARAM, LPARAM);
     HWND window_{};
     void enableRoute(HWND);
-    bool routeLoaded_{}, custom_{}, signedIn_{}, busy_{}, testing_{};
+    enum Server { Official, Api, ApiOpenAI };
+    Server server_{Official};
+    bool routeLoaded_{}, signedIn_{}, busy_{}, testing_{};
     UINT_PTR testId_{};
 };

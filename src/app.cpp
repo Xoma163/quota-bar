@@ -6,6 +6,7 @@
 #include "menu.h"
 #include "settings.h"
 #include "signin_dialog.h"
+#include "route_win.h"
 #include "poll_interval.h"
 #include "release.h"
 #include <shellapi.h>
@@ -115,9 +116,10 @@ void Application::refresh(bool login) {
     }
     if (!login && !signedIn_ && !vaultUnavailable_) return;
     pending_ = std::async(std::launch::async, [this, login, ru = russian_] {
-        if (login) account::signIn([this, ru](const std::string& code, const account::Ready& ready) {
-            openProviderUrl(nullptr, account::activeProvider().deviceUrl);
-            return showSignInCode(window_, std::wstring(code.begin(), code.end()), ru, ready);
+        if (login) account::signIn([this, ru](const std::string& code,const std::string& supplied, const account::Ready& ready) {
+            auto page=route::devicePage(routewin::load(),supplied);
+            openProviderUrl(nullptr, page);
+            return showSignInCode(window_, std::wstring(code.begin(), code.end()),page, ru, ready);
         }, [this] { return quitting_.load(); });
         return account::readUsage();
     });
@@ -169,6 +171,12 @@ void Application::tick() {
             retryNetwork_=failure_==health::Connection || failure_==health::Offline;
             offlineSeen_=failure_==health::Offline;
             error_.clear();
+            if(auto start=dynamic_cast<const account::DeviceStartError*>(&e);start && !quitting_) {
+                auto text=account::deviceStartMessage(start->status,russian_);
+                auto n=MultiByteToWideChar(CP_UTF8,0,text.c_str(),-1,nullptr,0);
+                std::wstring notice(n,0); MultiByteToWideChar(CP_UTF8,0,text.c_str(),-1,notice.data(),n);
+                MessageBoxW(window_,notice.c_str(),L"QuotaBar",MB_ICONWARNING);
+            }
         }
         try { signedIn_ = account::signedIn(); vaultUnavailable_=false; }
         catch(const std::exception&) { vaultUnavailable_=true; failure_=health::Vault; }

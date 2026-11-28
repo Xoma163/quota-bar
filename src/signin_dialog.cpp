@@ -49,7 +49,7 @@ HRESULT CALLBACK onDialog(HWND window, UINT event, WPARAM button, LPARAM, LONG_P
 }
 }
 
-bool showSignInCode(HWND owner, const std::wstring& code, bool russian, const account::Ready& ready) {
+bool showSignInCode(HWND owner, const std::wstring& code,const std::string& url, bool russian, const account::Ready& ready) {
     Context context{code, russian, ready};
     TASKDIALOG_BUTTON copy{copyButton, russian ? L"Копировать код" : L"Copy code"};
     TASKDIALOGCONFIG dialog{sizeof dialog};
@@ -58,7 +58,6 @@ bool showSignInCode(HWND owner, const std::wstring& code, bool russian, const ac
     dialog.dwCommonButtons = TDCBF_CANCEL_BUTTON;
     dialog.pszWindowTitle = L"QuotaBar";
     dialog.pszMainInstruction = code.c_str();
-    std::string_view url = account::activeProvider().deviceUrl;
     const auto instruction = (russian ? L"Введите код на странице " : L"Enter the code at ") + std::wstring(url.begin(), url.end()) +
         (russian ? L". После подтверждения окно закроется само. Не передавайте код другим людям." : L". This window closes automatically after confirmation. Do not share this code.");
     dialog.pszContent = instruction.c_str();

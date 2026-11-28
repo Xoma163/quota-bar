@@ -89,10 +89,17 @@ SignOutResult signOut() {
 }
 
 void signIn(const CodePrompt& presentCode, const std::function<bool()>& cancelled) {
-    const auto start = http::send(authHost, L"/api/accounts/deviceauth/usercode", jsonHeader,
-                                  std::string("{\"client_id\":\"") + clientId + "\"}");
-    const auto challenge = json::parse(start.checked());
+    http::Response start{};
+    json::Value challenge;
+    try {
+        start=http::send(authHost,L"/api/accounts/deviceauth/usercode",jsonHeader,std::string("{\"client_id\":\"")+clientId+"\"}");
+        challenge=json::parse(start.checked());
+        json::required(challenge,"device_auth_id");
+        json::required(challenge,challenge.contains("user_code")?"user_code":"usercode");
+    } catch(const std::exception&) { throw DeviceStartError(start.status); }
     const auto code = json::required(challenge, challenge.contains("user_code") ? "user_code" : "usercode");
+    const auto& uri=challenge.get("verification_uri");
+    const auto page=uri.is<std::string>() ? uri.get<std::string>() : std::string{};
     const auto& interval = challenge.get("interval");
     const int seconds = interval.is<std::string>() ? std::atoi(interval.get<std::string>().c_str()) : 5;
     picojson::object payload{{"device_auth_id", json::Value(json::required(challenge, "device_auth_id"))},
@@ -113,7 +120,7 @@ void signIn(const CodePrompt& presentCode, const std::function<bool()>& cancelle
       throw std::runtime_error(stop || cancelled() ? "Cancelled" : "Login expired");
     });
     try {
-        if (!presentCode(code, [&] { return poll.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }) || cancelled())
+        if (!presentCode(code, page, [&] { return poll.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }) || cancelled())
             throw std::runtime_error("Cancelled");
     } catch (...) { stop = true; throw; }
     auto grant = poll.get();

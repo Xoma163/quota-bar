@@ -43,7 +43,8 @@ for section in schema['sections']:
             visibility.append((tab,id))
             if kind in ('choice','edit'): visibility.append((tab,id+'_LABEL'))
             if kind == 'choice':
-                block += [f'LTEXT "", {id}_LABEL, 8,{y+2},81,11', f'COMBOBOX {id},90,{y},86,100,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP']
+                x = 45 if k == 'SERVER' else 90
+                block += [f'LTEXT "", {id}_LABEL, 8,{y+2},{x-9},11', f'COMBOBOX {id},{x},{y},{176-x},100,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP']
             elif kind == 'edit':
                 block += [f'LTEXT "", {id}_LABEL, 8,{y},168,11', f'EDITTEXT {id},8,{y+12},168,27,ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP']
             elif kind == 'button':
