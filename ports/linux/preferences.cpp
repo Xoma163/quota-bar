@@ -176,6 +176,7 @@ void invoke(Window* ui,const char* cmd) {
             auto model=json::parse(output);
             if(g_subprocess_get_successful(G_SUBPROCESS(obj)) && model.get("uninstalled")==V(true) &&
                model.get("busy")!=V(true)) {
+                if(model.get("notice").is<std::string>()) notice(ui,string(model,"notice"));
                 gtk_widget_destroy(ui->window); g_free(output); g_object_unref(ptr); return;
             }
             render(ui,model);

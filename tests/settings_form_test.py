@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as home:
         assert run('THEME='+theme)['THEME']==theme and run('peek')['THEME']==theme
     assert [t['id'] for t in form['tabs']] == [t['id'] for t in schema['tabs']]
     pages = {f['id']: f['tab'] for f in form['fields']}
-    assert pages['FORMAT'] == pages['LANGUAGE'] == 'general'
+    assert pages['FORMAT'] == pages['LANGUAGE'] == pages['STARTUP'] == 'general'
     assert pages['EMAIL'] == pages['LIMIT'] == pages['THRESHOLD'] == 'openai-codex'
     assert pages['VERSION'] == pages['UNINSTALL'] == 'about'
     assert not any(f['kind']=='footer' for f in form['fields'])
@@ -60,3 +60,26 @@ with tempfile.TemporaryDirectory() as home:
     hidden = subprocess.check_output([helper, 'peek', '--privacy', '--form'], env=env)
     assert b'fixture@example.test' not in hidden and json.loads(hidden)['signedIn']
     assert json.loads(hidden)['accountLabel'].endswith('OpenAI Codex · user@example.com') and b'user@example.com' in hidden
+    env['TZ']='UTC'
+    run('LANGUAGE=en')
+    payload = json.dumps(dict(resets=dict(availableCount=3, expiresAt=[1893456000, None])))
+    (folder/'usage-command.json').write_text(json.dumps(dict(enabled=True, text=f"printf '%s\\n' '{payload}'")))
+    for action in ('refresh','peek'):
+        details = run(action)
+        assert details['commandMode'] and not details['signedIn'] and details['credits']==3
+        assert details['creditDetails']==['Expires 2030-01-01 00:00', 'No expiry specified', 'Expiry details unavailable for some resets']
+    (folder/'usage-command.json').write_text(json.dumps(dict(enabled=True, text="printf '%s\\n' '{\"resets\":{\"availableCount\":0}}'")))
+    details=run('refresh')
+    assert details['credits']==0 and details['creditDetails']==[]
+    (folder/'usage-command.json').unlink()
+    if sys.platform.startswith('linux'):
+        def startup(model):
+            return next(f for f in model['fields'] if f['id']=='STARTUP')
+        assert startup(run('peek'))['command']=='STARTUP=0'
+        assert startup(run('STARTUP=0'))['value']=='0'
+        (folder/'usage-command.json').write_text(json.dumps(dict(enabled=True, text="printf '%s\\n' '{\"windows\":[{\"windowDurationMins\":10080,\"usedPercent\":11}]}'")))
+        assert not run('panel-status')['hasWeek']
+        assert run('refresh')['hasWeek']
+        assert startup(run('STARTUP=1'))['value']=='1'
+        (folder/'state.json').unlink()
+        assert run('panel-status')['hasWeek']

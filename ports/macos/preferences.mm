@@ -91,6 +91,8 @@
         NSString* key=f[@"id"];
         if(![key isEqual:sender.identifier]) continue;
         NSString* cmd=[f[@"kind"] isEqual:@"choice"] ? ((NSPopUpButton*)sender).selectedItem.representedObject : f[@"command"];
+        if([key isEqual:@"STARTUP"])
+            ((NSButton*)sender).state=[f[@"value"] isEqual:@"1"] ? NSControlStateValueOn : NSControlStateValueOff;
         if(cmd.length && self.command) self.command(cmd);
         return;
     }

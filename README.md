@@ -9,9 +9,10 @@ QuotaBar shows your weekly and five-hour OpenAI Codex limits without opening a b
 **Features:**
 
 - Native indicator on the Windows taskbar, macOS menu bar, and GNOME and KDE Plasma panels.
-- Show one or both limits, with remaining percentage, reset countdown, or reset date. The menu shows available resets when reported.
+- Show one or both limits, with remaining percentage, reset countdown, or reset date. The menu shows available manual resets and their expiration dates when reported.
 - Set a low-quota threshold and choose recovery alerts separately for each limit.
 - Quota readings refresh at the interval you choose or when you refresh manually.
+- Control startup under **General → Behavior**. On macOS, install QuotaBar in `/Applications` or `~/Applications` first. On Linux, the panel widget stays visible; the setting controls automatic quota refresh.
 - Check for updates, install them in supported builds, or uninstall from Settings.
 - Read limits directly from OpenAI or from a [trusted local command](docs/usage-command.md).
 

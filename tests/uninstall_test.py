@@ -18,7 +18,8 @@ with tempfile.TemporaryDirectory() as tmp:
     state = (home / 'Library/Application Support/CodexQuotaBar' if sys.platform == 'darwin'
              else Path(env['XDG_STATE_HOME']) / 'codex-quota-bar')
     state.mkdir(parents=True)
-    saved = {state / 'state.json': '{"threshold":60}', state / 'state.json.new': 'pending'}
+    saved = {state / 'state.json': '{"threshold":60,"commandMode":1}', state / 'state.json.new': 'pending',
+             state / 'usage-command.json': '{"enabled":true,"text":"exit 99"}'}
     for path, content in saved.items():
         path.write_text(content)
     keep = [state / 'neighbor']
@@ -63,7 +64,9 @@ with tempfile.TemporaryDirectory() as tmp:
             raise
     elapsed = time.monotonic() - start
     assert 4.8 <= elapsed <= 7, elapsed
-    assert proc.returncode == 0 and json.loads(output)['uninstalled'] is True, output
+    result = json.loads(output)
+    assert proc.returncode == 0 and result['uninstalled'] is True, output
+    assert result['revocationConfirmed'] is False and 'notice' in result
     assert int(marker.read_text()) == proc.pid
     for path in (*saved, state / 'lock'):
         assert not os.path.lexists(path), path

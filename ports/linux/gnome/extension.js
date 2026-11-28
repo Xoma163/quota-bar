@@ -30,8 +30,8 @@ export default class QuotaBar extends Extension {
         action('Обновить сейчас', 'Refresh now', 'refresh');
         this.heading = new PopupMenu.PopupSeparatorMenuItem();
         this.button.menu.addMenuItem(this.heading);
-        this.credits = this.button.menu.addAction('', () => {});
-        this.credits.setSensitive(false);
+        this.credits = new PopupMenu.PopupSubMenuMenuItem('');
+        this.button.menu.addMenuItem(this.credits);
         this.usage = action('Открыть Usage', 'Open Usage', () =>
             this.usageUrl && Gio.AppInfo.launch_default_for_uri(this.usageUrl, null));
         action('Настройки…', 'Settings…', () => {
@@ -63,11 +63,11 @@ export default class QuotaBar extends Extension {
         this.button.menu.connect('open-state-changed', () => this.tip.hide());
         this.network = Gio.NetworkMonitor.get_default();
         this.networkSignal = this.network.connect('network-changed', (_monitor, available) => {
-            if (available) this.run('status');
+            if (available) this.run('panel-status');
         });
-        this.run('status');
+        this.run('panel-status');
         this.timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 30, () => {
-            this.run('status'); return GLib.SOURCE_CONTINUE;
+            this.run('panel-status'); return GLib.SOURCE_CONTINUE;
         });
     }
     run(command) {
@@ -98,8 +98,13 @@ export default class QuotaBar extends Extension {
                     this.account.label.text = state.accountLabel;
                     this.heading.label.text=state.providerHeading;
                     this.heading.visible=this.usage.visible=state.signedIn;
-                    this.credits.visible=state.signedIn && state.credits>=0;
+                    this.credits.visible=state.credits>=0;
                     this.credits.label.text=(state.russian?'Доступно сбросов: ':'Available resets: ')+state.credits;
+                    this.credits.menu.removeAll();
+                    const details=Array.isArray(state.creditDetails) ? state.creditDetails : [];
+                    for(const detail of details)
+                        if(typeof detail==='string') this.credits.menu.addMenuItem(new PopupMenu.PopupMenuItem(detail,{reactive:false,can_focus:false}));
+                    this.credits.setSensitive(details.length>0);
                 } catch { this.helperFailed(); }
             });
         } catch { this.helperFailed(); }

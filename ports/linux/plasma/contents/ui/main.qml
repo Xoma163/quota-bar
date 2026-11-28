@@ -27,12 +27,12 @@ PlasmoidItem {
             try { root.state = JSON.parse(data.stdout) } catch (_) { root.state = {label: "Quota: —", stale: true} }
         }
     }
-    Timer { interval: 30000; repeat: true; running: true; triggeredOnStart: true; onTriggered: root.run("status") }
+    Timer { interval: 30000; repeat: true; running: true; triggeredOnStart: true; onTriggered: root.run("panel-status") }
     Support.DataSource {
         id: preferences
         engine: "executable"
         connectedSources: []
-        onNewData: function(name, data) { disconnectSource(name); root.run("status") }
+        onNewData: function(name, data) { disconnectSource(name); root.run("panel-status") }
     }
     compactRepresentation: Controls.ToolButton {
         text: root.state.label
@@ -53,7 +53,17 @@ PlasmoidItem {
         Controls.Button { text: root.ru ? "Обновить сейчас" : "Refresh now"; enabled: !root.busy; onClicked: root.run("refresh") }
         Controls.MenuSeparator { visible: !!root.state.signedIn; Layout.fillWidth: true }
         Controls.Label { visible: !!root.state.signedIn; enabled: false; text: root.state.providerHeading || "" }
-        Controls.Label { visible: !!root.state.signedIn && root.state.credits >= 0; enabled: false; text: (root.ru ? "Доступно сбросов: " : "Available resets: ") + root.state.credits }
+        Controls.Label { visible: root.state.credits >= 0; enabled: false; text: (root.ru ? "Доступно сбросов: " : "Available resets: ") + root.state.credits }
+        Repeater {
+            model: root.state.credits > 0 && Array.isArray(root.state.creditDetails) ? root.state.creditDetails : []
+            delegate: Controls.Label {
+                required property string modelData
+                Layout.leftMargin: 12
+                text: modelData
+                textFormat: Text.PlainText
+                enabled: false
+            }
+        }
         Controls.Button { text: root.ru ? "Открыть Usage" : "Open Usage"; visible: !!root.state.signedIn; onClicked: Qt.openUrlExternally(root.state.usageUrl) }
         Controls.MenuSeparator { visible: !!root.state.signedIn; Layout.fillWidth: true }
         Controls.Button { text: root.ru ? "Настройки…" : "Settings…"; onClicked: preferences.connectSource("codex-quota-bar settings") }

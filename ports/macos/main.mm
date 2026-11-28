@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "preferences.h"
+#include "startup.h"
 #ifdef QUOTABAR_SPARKLE
 #import <Sparkle/Sparkle.h>
 #endif
@@ -76,12 +77,25 @@ static BOOL validState(NSDictionary* state, BOOL form) {
 }
 - (void)run:(NSString*)command {
     if (_stopping) return;
+    if ([command isEqual:@"STARTUP=0"] || [command isEqual:@"STARTUP=1"]) {
+        bool saved=macstartup::set([command isEqual:@"STARTUP=1"]);
+        auto status=macstartup::state();
+        [self redraw];
+        if(!saved || status==macstartup::State::RequiresApproval) {
+            NSAlert* alert=[NSAlert new];
+            alert.messageText=!saved ? (_ru ? @"Не удалось изменить автозапуск QuotaBar." : @"Could not change QuotaBar startup.") :
+                (_ru ? @"Разрешите QuotaBar в разделе «Объекты входа» системных настроек." : @"Allow QuotaBar in Login Items in System Settings.");
+            [alert beginSheetModalForWindow:_preferences.window completionHandler:nil];
+        }
+        return;
+    }
     if ([command isEqual:@"uninstall"]) {
         NSAlert* alert=[NSAlert new];
         alert.alertStyle=NSAlertStyleWarning;
         alert.messageText=_ru ? @"Удалить QuotaBar?" : @"Uninstall QuotaBar?";
         alert.informativeText=_ru ? @"Будут удалены:\n— данные входа QuotaBar из Связки ключей (Keychain);\n— настройки и кэш QuotaBar;\n— текущее приложение QuotaBar.app (в Корзину, если установлено в /Applications или ~/Applications).\n\nЭто действие нельзя отменить"
             : @"This will remove:\n— QuotaBar credentials from Keychain;\n— QuotaBar settings and cache;\n— the running QuotaBar.app (moved to Trash if installed in /Applications or ~/Applications).\n\nThis action cannot be undone.";
+        alert.informativeText=[alert.informativeText stringByReplacingOccurrencesOfString:@"\n\n" withString:_ru ? @"\n— запись автозапуска QuotaBar.\n\n" : @"\n— the QuotaBar login item.\n\n"];
         NSButton* no=[alert addButtonWithTitle:_ru ? @"Нет" : @"No"];
         [alert addButtonWithTitle:_ru ? @"Да" : @"Yes"];
         alert.window.defaultButtonCell=(NSButtonCell*)no.cell;
@@ -120,6 +134,7 @@ static BOOL validState(NSDictionary* state, BOOL form) {
         id removed=state[@"uninstalled"];
         NSString* message=nil;
         if (removed && CFGetTypeID((__bridge CFTypeRef)removed)==CFBooleanGetTypeID() && [removed boolValue]) {
+            const bool startupRemoved=macstartup::set(false);
             _stopping=YES;
             [_timer invalidate];
             [_queued removeAllObjects];
@@ -138,6 +153,12 @@ static BOOL validState(NSDictionary* state, BOOL form) {
                 if (![NSFileManager.defaultManager trashItemAtURL:_launchedBundle resultingItemURL:nullptr error:&error])
                     message=[NSString stringWithFormat:_ru ? @"Данные QuotaBar удалены, но приложение не перемещено в Корзину. %@" : @"QuotaBar data was removed, but the app was not moved to Trash. %@", error.localizedDescription ?: @""];
             }
+            if(!startupRemoved) {
+                NSString* hint=_ru ? @"Не удалось убрать QuotaBar из объектов входа. Проверьте системные настройки." : @"Could not remove the QuotaBar login item. Check System Settings.";
+                message=message ? [message stringByAppendingFormat:@"\n%@",hint] : hint;
+            }
+            if ([state[@"notice"] isKindOfClass:NSString.class])
+                message=message ? [message stringByAppendingFormat:@"\n%@",state[@"notice"]] : state[@"notice"];
         } else {
             message=_ru ? @"Служебная программа не подтвердила удаление данных. Приложение не перемещено в Корзину."
                 : @"The helper did not confirm data removal. The app was not moved to Trash.";
@@ -165,7 +186,27 @@ static BOOL validState(NSDictionary* state, BOOL form) {
     if (_state[@"russian"]) _ru = [_state[@"russian"] boolValue];
     NSString* error = _helperFailed ? (_ru ? @"QuotaBar: служебная программа недоступна" : @"QuotaBar: helper unavailable") : nil;
     _item.button.toolTip=error ?: _state[@"tooltip"];
-    if(_preferences.window.visible) [_preferences render:_state];
+    if(_preferences.window.visible && _state[@"fields"]) {
+        auto status=macstartup::state();
+        BOOL on=status==macstartup::State::On || status==macstartup::State::RequiresApproval;
+        NSMutableDictionary* model=[_state mutableCopy];
+        NSMutableArray* fields=[model[@"fields"] mutableCopy];
+        for(NSUInteger i=0;i<fields.count;++i) {
+            NSDictionary* current=fields[i];
+            if(![current[@"id"] isEqual:@"STARTUP"]) continue;
+            NSMutableDictionary* field=[current mutableCopy];
+            field[@"value"]=on?@"1":@"0";
+            field[@"command"]=on?@"STARTUP=0":@"STARTUP=1";
+            field[@"enabled"]=@(![model[@"busy"] boolValue] && status!=macstartup::State::Unavailable);
+            if(status==macstartup::State::RequiresApproval)
+                field[@"label"]=_ru?@"Запускать при входе (ждёт разрешения macOS)":@"Start at login (awaiting macOS approval)";
+            else if(status==macstartup::State::Unavailable)
+                field[@"label"]=_ru?@"Автозапуск недоступен для этой копии":@"Start at login unavailable for this copy";
+            fields[i]=field; break;
+        }
+        model[@"fields"]=fields;
+        [_preferences render:model];
+    }
     _item.button.image=(_state[@"icon"] && ![_state[@"icon"] boolValue]) ? nil : _icon;
     _item.button.title = _state[@"label"] ?: @"Quota: —";
     _item.button.alphaValue = _helperFailed || !_state || [_state[@"stale"] boolValue] ? 0.55 : 1.0;
@@ -177,8 +218,23 @@ static BOOL validState(NSDictionary* state, BOOL form) {
     [menu addItem:NSMenuItem.separatorItem];
     if ([_state[@"signedIn"] boolValue]) {
         [self add:_state[@"providerHeading"] command:nil to:menu];
-        NSNumber* credits=_state[@"credits"];
-        if(credits && credits.integerValue>=0) [self add:[(_ru ? @"Доступно сбросов: " : @"Available resets: ") stringByAppendingString:credits.stringValue] command:nil to:menu];
+    }
+    NSNumber* credits=_state[@"credits"];
+    if(credits && credits.integerValue>=0) {
+        NSString* title=[(_ru ? @"Доступно сбросов: " : @"Available resets: ") stringByAppendingString:credits.stringValue];
+        [self add:title command:nil to:menu];
+        NSArray* details=_state[@"creditDetails"];
+        if(credits.integerValue>0 && [details isKindOfClass:NSArray.class] && details.count) {
+            NSMenu* submenu=[[NSMenu alloc] initWithTitle:title];
+            submenu.autoenablesItems=NO;
+            for(NSString* detail in details) if([detail isKindOfClass:NSString.class]) {
+                [self add:detail command:nil to:submenu];
+                submenu.itemArray.lastObject.enabled=NO;
+            }
+            menu.itemArray.lastObject.submenu=submenu;
+        }
+    }
+    if ([_state[@"signedIn"] boolValue]) {
         [self add:_ru ? @"Открыть Usage" : @"Open Usage" command:@"usage" to:menu];
         [menu addItem:NSMenuItem.separatorItem];
     }

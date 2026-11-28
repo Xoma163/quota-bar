@@ -39,19 +39,21 @@ using Value = json::Value;
 namespace {
 const char* executable;
 // The separate process can be stopped even if DNS or the remote endpoint hangs.
-void boundedSignOut() {
+bool boundedSignOut() {
     pid_t child;
     char worker[]="--uninstall-logout-worker";
     char* args[]={const_cast<char*>(executable),worker,nullptr};
     auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
-    if(posix_spawnp(&child,executable,nullptr,nullptr,args,environ)!=0) return;
+    if(posix_spawnp(&child,executable,nullptr,nullptr,args,environ)!=0) return false;
     while(std::chrono::steady_clock::now()<deadline) {
         int status; auto result=waitpid(child,&status,WNOHANG);
-        if(result==child || (result<0 && errno!=EINTR)) return;
+        if(result==child) return WIFEXITED(status) && WEXITSTATUS(status)==0;
+        if(result<0 && errno!=EINTR) return false;
         usleep(10000);
     }
     kill(child,SIGKILL);
     while(waitpid(child,nullptr,0)<0 && errno==EINTR) {}
+    return false;
 }
 bool privateDisplay() { auto v=std::getenv("QUOTABAR_PRIVACY"); return v && std::string_view(v)=="1"; }
 std::string utf8(const std::wstring& s) { return std::wstring_convert<std::codecvt_utf8<wchar_t>>{}.to_bytes(s); }
@@ -95,6 +97,13 @@ void record(Object& state, const quota::Snapshot& snapshot, std::time_t now) {
     set("week", "weekReset", snapshot.weekly);
     set("five", "fiveReset", snapshot.fiveHour);
     put(state, "credits", snapshot.resetCredits.value_or(-1));
+    state.erase("resetExpiries");
+    if(snapshot.resetExpiries) {
+        picojson::array dates;
+        for(const auto& expiry:*snapshot.resetExpiries)
+            dates.push_back(expiry ? Value(static_cast<double>(*expiry)) : Value());
+        state["resetExpiries"]=Value(std::move(dates));
+    }
     state["email"]=Value(privateDisplay()?std::string{}:snapshot.email);
     state.erase("nickname");
     put(state, "updated", now);
@@ -150,8 +159,34 @@ Object view(const Object& state, std::time_t now, bool busy, bool commandMode=fa
     auto email=stringValue("email","");
     out["accountLabel"]=Value(commandMode ? (privateDisplay()?"user@example.com":email.empty()?(ru?"Источник: команда":"Source: command"):email) :
         identity::menuAccount(provider.name,signedIn,privateDisplay(),ru,email));
-    put(out, "credits", number(state, "credits", -1));
+    const auto credits=number(state,"credits",-1);
+    put(out,"credits",credits);
+    picojson::array creditDetails;
+    const auto dates=state.find("resetExpiries");
+    if(credits>0) {
+        if(dates!=state.end() && dates->second.is<picojson::array>()) {
+            for(const auto& expiry:dates->second.get<picojson::array>()) {
+                if(creditDetails.size()>=static_cast<size_t>(credits)) break;
+                char text[32]{};
+                if(expiry.is<double>()) {
+                    const auto seconds=expiry.get<double>();
+                    if(seconds>=0 && seconds<=253402300799.0) {
+                        auto timestamp=static_cast<std::time_t>(seconds);
+                        std::tm local{};
+                        if(localtime_r(&timestamp,&local))
+                            std::strftime(text,sizeof text,ru?"%d.%m.%Y %H:%M":"%Y-%m-%d %H:%M",&local);
+                    }
+                }
+                creditDetails.emplace_back(*text ? std::string(ru?"До ":"Expires ")+text :
+                    std::string(ru?"Срок не указан":"No expiry specified"));
+            }
+        }
+        if(creditDetails.size()<static_cast<size_t>(credits))
+            creditDetails.emplace_back(std::string(ru?"Не все сроки доступны":"Expiry details unavailable for some resets"));
+    }
+    out["creditDetails"]=Value(std::move(creditDetails));
     put(out,"interval",interval); out["FORMAT"]=Value(format); out["LIMIT"]=Value(limit);
+    put(out,"startup",number(state,"startup",1));
     out["hasFive"]=Value(bool(snapshot.fiveHour)); out["hasWeek"]=Value(bool(snapshot.weekly));
     out["icon"]=Value(number(state,"showIcon",1)!=0); out["email"]=Value(privateDisplay()?std::string{}:stringValue("email",""));
     out["private"]=Value(privateDisplay());
@@ -162,11 +197,11 @@ Object view(const Object& state, std::time_t now, bool busy, bool commandMode=fa
 
 void clearAccount(Object& state) {
     Object preferences;
-    for(auto key:{"language","interval","threshold","FORMAT","LIMIT","THEME","showIcon","RECOVER_WEEK","RECOVER_FIVE"})
+    for(auto key:{"language","interval","threshold","FORMAT","LIMIT","THEME","showIcon","RECOVER_WEEK","RECOVER_FIVE","startup"})
         if(state.count(key)) preferences[key]=state.at(key);
     state=std::move(preferences);
 }
-Object run(const std::string& command) {
+Object run(std::string command) {
     auto now = std::time(nullptr);
     Object state;
     if (command == "demo") {
@@ -194,7 +229,8 @@ Object run(const std::string& command) {
     bool sourceLoaded=true;
     try { source=usagecmd::load(); } catch(const std::exception&) { sourceLoaded=false; }
     if(locked && command=="uninstall-confirmed") {
-        if(sourceLoaded && !source.enabled) boundedSignOut();
+        // Command mode leaves any previously saved OAuth token in the vault.
+        const bool revoked=boundedSignOut();
         bool cleared=true;
         try { vault::clear(); } catch(...) { cleared=false; }
         for(auto name:{"state.json","state.json.new"})
@@ -208,7 +244,14 @@ Object run(const std::string& command) {
 #endif
         if(unlink((dir/"lock").c_str())) throw std::runtime_error("Cannot remove lock");
         if(rmdir(dir.c_str()) && errno!=ENOTEMPTY && errno!=EEXIST) throw std::runtime_error("Cannot remove state directory");
-        return {{"uninstalled",Value(true)}};
+        Object result{{"uninstalled",Value(true)},{"revocationConfirmed",Value(revoked)}};
+        if(!revoked) {
+            const bool ru=language::russian(language::mode(number(state,"language")),desktop::russian());
+            result["notice"]=Value(std::string(ru ?
+                "Локальные данные QuotaBar удалены. OpenAI не подтвердил отзыв токена." :
+                "QuotaBar local data was removed. OpenAI did not confirm token revocation."));
+        }
+        return result;
     }
     if(!sourceLoaded) {
         auto out=view(state,now,!locked,number(state,"commandMode")!=0);
@@ -224,6 +267,17 @@ Object run(const std::string& command) {
     if(commandMode != (number(state,"commandMode")!=0)) clearAccount(state);
     put(state,"commandMode",commandMode);
     if(!locked) return view(state,now,true,commandMode);
+#ifndef __APPLE__
+    if(command=="STARTUP=0" || command=="STARTUP=1") {
+        put(state,"startup",command.back()=='1');
+        writeState(path,state);
+        return view(state,now,false,commandMode);
+    }
+    if(command=="panel-status") {
+        if(!number(state,"startup",1)) return view(state,now,false,commandMode);
+        command="status";
+    }
+#endif
     if(command.rfind("page-general=",0)==0 || command.rfind("page-codex=",0)==0) {
         const bool general=command.rfind("page-general=",0)==0;
         auto out=view(state,now,false,commandMode);bool ru=out.at("russian").get<bool>();
@@ -358,7 +412,10 @@ int main(int argc, char** argv) {
     umask(0077);
     try {
         executable=argv[0];
-        if(argc==2 && std::string_view(argv[1])=="--uninstall-logout-worker") return account::signOut().localCredentialsCleared?0:1;
+        if(argc==2 && std::string_view(argv[1])=="--uninstall-logout-worker") {
+            if(!account::signedIn()) return 0;
+            return account::signOut().revocationConfirmed?0:1;
+        }
 #ifndef __APPLE__
         extern int linuxPreferences();
         for(int i=1;i<argc;++i) if(std::string_view(argv[i])=="--privacy") setenv("QUOTABAR_PRIVACY","1",1);

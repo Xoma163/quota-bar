@@ -77,6 +77,7 @@ void attach(Object& view) {
         else if(key=="RECOVER_WEEK" || key=="RECOVER_FIVE") { value=flag(view,key.c_str())?"1":"0"; command=key+"="+(value=="1"?"0":"1"); }
         else if (key=="PREVIEW") label+=view.at("preview").get<std::string>();
         else if (key=="COMMAND_MODE") value=commandMode?"1":"0";
+        else if (key=="STARTUP") { value=num(view,"startup",1)?"1":"0"; command=key+"="+(value=="1"?"0":"1"); }
         else if(key=="EMAIL" && (signedIn || commandMode) && flag(view,"private")) label="user@example.com";
         else if (key=="EMAIL") label=(signedIn || commandMode)?(view.at("email").get<std::string>().empty()?(ru?"Адрес недоступен":"Email unavailable"):view.at("email").get<std::string>()):(ru?"Вход не выполнен":"Not signed in");
         else if (key=="VERSION" && release::current) label="QuotaBar · build-"+std::to_string(release::current);
