@@ -25,12 +25,8 @@ Run the portable `.exe` on Windows. See the [macOS first-launch guide](ports/mac
 
 ## Menu and settings
 
-Screenshots show earlier builds; current settings may look different.
-
 <details>
 <summary>Windows</summary>
-
-![QuotaBar menu](docs/screenshots/windows-menu.png)
 
 | General | OpenAI Codex |
 | --- | --- |

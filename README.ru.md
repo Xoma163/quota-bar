@@ -25,12 +25,8 @@ QuotaBar показывает недельный и пятичасовой ли�
 
 ## Меню и настройки
 
-На скриншотах — предыдущие сборки. Текущие настройки могут выглядеть иначе.
-
 <details>
 <summary>Windows</summary>
-
-![Меню QuotaBar](docs/screenshots/windows-menu.png)
 
 | Общие | OpenAI Codex |
 | --- | --- |
