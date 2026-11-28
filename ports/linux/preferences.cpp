@@ -1,5 +1,5 @@
 #include "json.h"
-#include "../../src/global_proxy.h"
+#include "../../src/usage_command.h"
 #include <gtk/gtk.h>
 #include <filesystem>
 #include <map>
@@ -9,9 +9,9 @@ struct Window {
     GtkWidget *window{}, *body{};
     std::string executable = std::filesystem::read_symlink("/proc/self/exe").string();
     bool busy{}, russian{};
-    bool modelBusy{};
-    GtkTextBuffer* proxyDraft=gtk_text_buffer_new(nullptr);
-    ~Window() { g_object_unref(proxyDraft); }
+    bool modelBusy{}, commandEnabled{};
+    GtkTextBuffer* commandDraft=gtk_text_buffer_new(nullptr);
+    ~Window() { g_object_unref(commandDraft); }
     guint retry{};
 };
 using V = picojson::value;
@@ -19,28 +19,26 @@ const std::string& string(const V& o,const char* k) { return o.get(k).get<std::s
 void invoke(Window*,const char*);
 void notice(Window*,const std::string&);
 
-gchar* proxyText(Window* ui) {
-    GtkTextIter start,end;
-    gtk_text_buffer_get_bounds(ui->proxyDraft,&start,&end);
-    return gtk_text_buffer_get_text(ui->proxyDraft,&start,&end,FALSE);
-}
-
-void saveProxy(Window* ui) {
-    if(!gtk_text_buffer_get_char_count(ui->proxyDraft)) {
-        auto d=gtk_message_dialog_new(GTK_WINDOW(ui->window),GTK_DIALOG_MODAL,GTK_MESSAGE_QUESTION,GTK_BUTTONS_NONE,"%s",
-            ui->russian?"Удалить сохранённый прокси?":"Clear the saved proxy?");
-        gtk_dialog_add_buttons(GTK_DIALOG(d),ui->russian?"Отмена":"Cancel",GTK_RESPONSE_CANCEL,
-            ui->russian?"Удалить":"Clear",GTK_RESPONSE_ACCEPT,nullptr);
-        gtk_dialog_set_default_response(GTK_DIALOG(d),GTK_RESPONSE_CANCEL);
-        int answer=gtk_dialog_run(GTK_DIALOG(d)); gtk_widget_destroy(d);
-        if(answer!=GTK_RESPONSE_ACCEPT || !ui->window || ui->busy || ui->modelBusy) return;
-    }
-    g_autofree gchar* text=proxyText(ui);
+void saveCommand(Window* ui, GtkToggleButton* mode) {
+    if(!ui->window || ui->busy || ui->modelBusy) return;
+    if(mode && bool(gtk_toggle_button_get_active(mode))==ui->commandEnabled) return;
     try {
-        proxysettings::save(text);
+        auto config=usagecmd::load();
+        if(mode) config.enabled=gtk_toggle_button_get_active(mode);
+        else {
+            GtkTextIter start,end;
+            gtk_text_buffer_get_bounds(ui->commandDraft,&start,&end);
+            g_autofree gchar* text=gtk_text_buffer_get_text(ui->commandDraft,&start,&end,FALSE);
+            config.text=text;
+        }
+        usagecmd::save(config);
+        ui->commandEnabled=config.enabled;
     } catch(...) {
-        notice(ui,ui->russian?"Не удалось сохранить настройки прокси.":"Could not save proxy settings.");
+        if(mode) gtk_toggle_button_set_active(mode,ui->commandEnabled);
+        notice(ui,ui->russian?"Не удалось сохранить настройки команды.":"Could not save command settings.");
+        return;
     }
+    invoke(ui,"refresh");
 }
 
 void click(GtkWidget* widget, gpointer data) {
@@ -51,6 +49,7 @@ void click(GtkWidget* widget, gpointer data) {
 void render(Window* ui,const V& model) {
     ui->russian=model.get("russian").get<bool>();
     ui->modelBusy=model.get("busy")==V(true);
+    try { ui->commandEnabled=usagecmd::load().enabled; } catch(...) {}
     auto settings=gtk_settings_get_default();
     auto theme=string(model,"THEME");
     if(theme=="system") {
@@ -90,11 +89,12 @@ void render(Window* ui,const V& model) {
                 gtk_combo_box_text_append(combo,string(opt,"command").c_str(),string(opt,"text").c_str());
             gtk_combo_box_set_active_id(GTK_COMBO_BOX(item),value.c_str());
             g_signal_connect(item,"changed",G_CALLBACK(click),ui);
-        } else if(id=="PROXY_URL") {
+        } else if(id=="COMMAND_TEXT" && kind=="edit") {
             gtk_orientable_set_orientation(GTK_ORIENTABLE(row),GTK_ORIENTATION_VERTICAL);
             auto label=gtk_label_new(caption); gtk_label_set_xalign(GTK_LABEL(label),0);
             gtk_box_pack_start(GTK_BOX(row),label,FALSE,FALSE,0);
-            auto view=gtk_text_view_new_with_buffer(ui->proxyDraft);
+            auto view=gtk_text_view_new_with_buffer(ui->commandDraft);
+            gtk_label_set_mnemonic_widget(GTK_LABEL(label),view);
             gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(view),GTK_WRAP_CHAR);
             gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(view),FALSE);
             item=gtk_scrolled_window_new(nullptr,nullptr);
@@ -102,19 +102,29 @@ void render(Window* ui,const V& model) {
             gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(item),GTK_SHADOW_IN);
             gtk_container_add(GTK_CONTAINER(item),view);
             gtk_box_pack_start(GTK_BOX(row),item,FALSE,FALSE,0);
-            auto layout=gtk_widget_create_pango_layout(view,"M\nM\nM"); int height;
+            auto layout=gtk_widget_create_pango_layout(view,"M\nM\nM\nM\nM\nM"); int height;
             pango_layout_get_pixel_size(layout,nullptr,&height); g_object_unref(layout);
             gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(item),height);
             gtk_widget_set_sensitive(item,enabled);
             continue;
+        } else if(id=="COMMAND_MODE") {
+            item=gtk_check_button_new_with_label(caption);
+            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(item),ui->commandEnabled);
+            g_signal_connect(item,"toggled",G_CALLBACK(+[](GtkToggleButton* mode,gpointer data){
+                saveCommand(static_cast<Window*>(data),mode);
+            }),ui);
+        } else if(id=="COMMAND_SAVE") {
+            item=gtk_button_new_with_label(caption);
+            g_signal_connect(item,"clicked",G_CALLBACK(+[](GtkButton*,gpointer data){
+                saveCommand(static_cast<Window*>(data),nullptr);
+            }),ui);
         } else if(kind=="value") {
             item=gtk_label_new(caption); gtk_label_set_xalign(GTK_LABEL(item),0); gtk_label_set_ellipsize(GTK_LABEL(item),PANGO_ELLIPSIZE_END);
         } else {
             item=kind=="toggle"?gtk_check_button_new_with_label(caption):gtk_button_new_with_label(caption);
             if(id=="UNINSTALL") gtk_style_context_add_class(gtk_widget_get_style_context(item),GTK_STYLE_CLASS_DESTRUCTIVE_ACTION);
             if(kind=="toggle") gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(item),value=="1");
-            auto command=id=="PROXY_TEST"?"proxy-test":id=="PROXY_SAVE"?"proxy-save":string(f,"command").c_str();
-            g_object_set_data_full(G_OBJECT(item),"command",g_strdup(command),g_free);
+            g_object_set_data_full(G_OBJECT(item),"command",g_strdup(string(f,"command").c_str()),g_free);
             g_signal_connect(item,kind=="toggle"?"toggled":"clicked",G_CALLBACK(click),ui);
         }
         gtk_widget_set_sensitive(item,enabled);
@@ -129,33 +139,6 @@ void notice(Window* ui,const std::string& text) {
 }
 void invoke(Window* ui,const char* cmd) {
     if(!ui->window || ui->busy) return;
-    if(std::string_view(cmd)=="proxy-save") {
-        if(!ui->modelBusy) saveProxy(ui);
-        return;
-    }
-    if(std::string_view(cmd)=="proxy-test") {
-        if(ui->modelBusy) return;
-        auto app=G_APPLICATION(gtk_window_get_application(GTK_WINDOW(ui->window)));
-        g_application_hold(app);
-        ui->busy=true;
-        gtk_widget_set_sensitive(ui->body,FALSE);
-        auto task=g_task_new(ui->window,nullptr,[](GObject* window,GAsyncResult* result,gpointer app){
-            auto ui=static_cast<Window*>(g_object_get_data(window,"preferences"));
-            auto status=g_task_propagate_int(G_TASK(result),nullptr);
-            if(ui->window) {
-                ui->busy=false;
-                gtk_widget_set_sensitive(ui->body,TRUE);
-                notice(ui,proxysettings::probeMessage(int(status),ui->russian));
-            }
-            g_application_release(G_APPLICATION(app));
-        },app);
-        g_task_set_task_data(task,proxyText(ui),g_free);
-        g_task_run_in_thread(task,[](GTask* task,gpointer,gpointer draft,GCancellable*){
-            g_task_return_int(task,proxysettings::probeStatus(static_cast<const char*>(draft)));
-        });
-        g_object_unref(task);
-        return;
-    }
     if(std::string_view(cmd)=="github") {
         const char* url="https://github.com/Xoma163/quota-bar";
         if(!g_app_info_launch_default_for_uri(url,nullptr,nullptr))
@@ -252,7 +235,11 @@ int linuxPreferences() {
         auto window=GTK_WIDGET(g_object_get_data(G_OBJECT(app),"preferences-window"));
         if(!window) {
             auto ui=new Window;
-            try { gtk_text_buffer_set_text(ui->proxyDraft,proxysettings::load().c_str(),-1); } catch(...) {}
+            try {
+                auto config=usagecmd::load();
+                ui->commandEnabled=config.enabled;
+                gtk_text_buffer_set_text(ui->commandDraft,config.text.c_str(),-1);
+            } catch(...) {}
             ui->window=gtk_application_window_new(app); gtk_window_set_default_size(GTK_WINDOW(ui->window),460,-1);
             window=ui->window;
             g_object_set_data(G_OBJECT(app),"preferences-window",window);

@@ -1,9 +1,9 @@
 #include "preferences.h"
 #include "preferences_ids.h"
 #include "poll_interval.h"
-#include "global_proxy.h"
+#include "usage_command.h"
 #include <exception>
-#include <thread>
+#include <stdexcept>
 #include "settings.h"
 #include "release.h"
 #include "settings_schema.h"
@@ -14,9 +14,7 @@
 
 namespace {
 using Choice = std::pair<int, std::wstring>;
-constexpr int proxyLimit = 2048;
-constexpr UINT proxyTestDone = WM_APP + 5;
-LRESULT CALLBACK addressKeys(HWND w, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR) {
+LRESULT CALLBACK commandKeys(HWND w, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR) {
     const auto scan = (lp >> 16) & 0xff;
     if ((msg == WM_KEYDOWN || msg == WM_CHAR) && (scan == 0x1e || scan == 0x2f) && (GetKeyState(VK_CONTROL) < 0) &&
         GetKeyState(VK_SHIFT) >= 0 && GetKeyState(VK_MENU) >= 0) {
@@ -27,7 +25,7 @@ LRESULT CALLBACK addressKeys(HWND w, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id
     }
     if (msg == WM_CHAR && (wp == 0x01 || wp == 0x16) &&
         GetKeyState(VK_SHIFT) >= 0 && GetKeyState(VK_MENU) >= 0) return 0;
-    if (msg == WM_NCDESTROY) RemoveWindowSubclass(w, addressKeys, id);
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(w, commandKeys, id);
     return DefSubclassProc(w, msg, wp, lp);
 }
 const wchar_t* dialogText(HWND w, const wchar_t* ru, const wchar_t* en) {
@@ -180,8 +178,7 @@ void Preferences::applyMenuTheme() {
 INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) {
         SetWindowLongPtrW(w, DWLP_USER, lp);
-        SetWindowSubclass(GetDlgItem(w, IDC_PROXY_URL), addressKeys, 1, 0);
-        SendDlgItemMessageW(w, IDC_PROXY_URL, EM_SETLIMITTEXT, proxyLimit, 0);
+        SetWindowSubclass(GetDlgItem(w, IDC_COMMAND_TEXT), commandKeys, 1, 0);
         SendDlgItemMessageW(w,IDC_UNINSTALL,BM_SETSTYLE,BS_OWNERDRAW,FALSE);
         applyTheme(w,settings::read(L"theme",0));
         selectPage(w,0);
@@ -198,17 +195,7 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
     if (msg == WM_NCDESTROY && self) {
         self->window_ = nullptr;
         self->demo_ = true;
-        self->proxyLoaded_ = false;
-        self->proxyTest_ = 0;
-    }
-    if (msg == proxyTestDone) {
-        if (self && wp && self->proxyTest_ == wp) {
-            self->proxyTest_ = 0;
-            EnableWindow(GetDlgItem(w, IDC_PROXY_TEST), TRUE);
-            auto message=proxysettings::probeMessage(static_cast<int>(lp),GetPropW(w,L"QuotaBar.Russian")!=nullptr);
-            MessageBoxW(w,wideText(message.c_str()).c_str(),L"QuotaBar",lp==200 || lp==401 ? MB_ICONINFORMATION : MB_ICONWARNING);
-        }
-        return TRUE;
+        self->commandLoaded_ = false;
     }
     if (msg == WM_NOTIFY) {
         const auto hdr = reinterpret_cast<NMHDR*>(lp);
@@ -263,54 +250,39 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
     } else if (HIWORD(wp) == BN_CLICKED) {
         cmd = toggleCommand(id);
         switch (LOWORD(wp)) {
-        case IDC_PROXY_TEST:
-        case IDC_PROXY_SAVE: {
-            if (!self) return TRUE;
-            const bool testing = id == IDC_PROXY_TEST;
-            if (testing && self->proxyTest_) return TRUE;
-            HWND edit = GetDlgItem(w, IDC_PROXY_URL);
-            if (!edit || (!testing && !SendMessageW(edit,EM_GETMODIFY,0,0))) return TRUE;
-            const int length = GetWindowTextLengthW(edit);
-            if (!testing && !self->demo_ && !length && MessageBoxW(w, dialogText(w,
-                    L"Удалить сохранённый прокси и использовать системные настройки сети?",
-                    L"Remove the saved proxy and use system network settings?"), L"QuotaBar",
-                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) return TRUE;
-            if (self->window_ != w) return TRUE;
-            wchar_t raw[proxyLimit + 1]{};
-            std::string url;
-            bool saved = false;
-            if (testing) {
-                static UINT_PTR sequence{};
-                self->proxyTest_ = ++sequence;
-                EnableWindow(GetDlgItem(w, IDC_PROXY_TEST), FALSE);
-            }
+        case IDC_COMMAND_MODE:
+        case IDC_COMMAND_SAVE: {
+            if (!self || self->demo_ || !self->commandLoaded_) return TRUE;
+            const bool mode = id == IDC_COMMAND_MODE;
+            const bool checked = IsDlgButtonChecked(w, IDC_COMMAND_MODE) == BST_CHECKED;
             try {
-                if (length <= proxyLimit && GetWindowTextW(edit, raw, proxyLimit + 1) == length) {
-                    url.reserve(length);
-                    for (int i = 0; i < length && raw[i] <= 127; ++i) url.push_back(static_cast<char>(raw[i]));
-                    if (url.size() == static_cast<size_t>(length)) {
-                        if (testing) {
-                            std::thread([w, token=self->proxyTest_, draft=std::move(url)]() mutable {
-                                int status=proxysettings::probeStatus(draft);
-                                if (!draft.empty()) SecureZeroMemory(draft.data(), draft.size());
-                                PostMessageW(w, proxyTestDone, token, status);
-                            }).detach();
-                        } else if(self->demo_) proxysettings::curlUrl(url); // Validate only; never change the user's proxy in preview.
-                        else proxysettings::save(url);
-                        saved = true;
+                auto config = usagecmd::load();
+                if (mode) config.enabled = checked;
+                else {
+                    HWND edit = GetDlgItem(w, IDC_COMMAND_TEXT);
+                    const int length = GetWindowTextLengthW(edit);
+                    std::wstring raw(length + 1, L'\0');
+                    if (GetWindowTextW(edit, raw.data(), length + 1) != length)
+                        throw std::runtime_error("Could not read command edit control");
+                    int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, raw.data(), length, nullptr, 0, nullptr, nullptr);
+                    if (length && !size) throw std::runtime_error("Invalid command text");
+                    config.text.resize(size);
+                    if (size && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, raw.data(), length,
+                                                   config.text.data(), size, nullptr, nullptr))
+                        throw std::runtime_error("Invalid command text");
+                    for (size_t pos = 0; (pos = config.text.find("\r\n", pos)) != std::string::npos; ++pos) {
+                        config.text.erase(pos, 1);
                     }
                 }
-            } catch (const std::exception&) {}
-            SecureZeroMemory(raw, sizeof raw);
-            if (!url.empty()) SecureZeroMemory(url.data(), url.size());
-            if (testing) {
-                if (!saved) SendMessageW(w, proxyTestDone, self->proxyTest_, FALSE);
-            } else if (saved) {
-                SendMessageW(edit,EM_SETMODIFY,FALSE,0);
-                SendMessageW(edit, EM_EMPTYUNDOBUFFER, 0, 0);
-            } else MessageBoxW(w, dialogText(w, L"Не удалось применить настройки прокси.",
-                                            L"Could not apply proxy settings."), L"QuotaBar", MB_ICONWARNING);
-            return TRUE;
+                usagecmd::save(config);
+                if (mode || config.enabled) cmd = menu::Refresh;
+            } catch (const std::exception&) {
+                if (mode) CheckDlgButton(w, IDC_COMMAND_MODE, checked ? BST_UNCHECKED : BST_CHECKED);
+                MessageBoxW(w, dialogText(w, L"Не удалось сохранить настройки команды.",
+                                          L"Could not save command settings."), L"QuotaBar", MB_ICONWARNING);
+            }
+            if (!cmd) return TRUE;
+            break;
         }
         case IDC_LOGIN: cmd = menu::Login; break;
         case IDC_LOGOUT: cmd = menu::Logout; break;
@@ -327,14 +299,16 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
 void Preferences::sync(const menu::State& s) {
     if (!window_) return;
     demo_ = s.demo;
-    if (!proxyLoaded_) {
-        proxyLoaded_ = true;
+    if (!commandLoaded_) {
         if (!demo_) try {
-            auto url = proxysettings::load();
-            std::wstring value(url.begin(), url.end());
-            SetDlgItemTextW(window_, IDC_PROXY_URL, value.c_str());
-            if (!value.empty()) SecureZeroMemory(value.data(), value.size()*sizeof(wchar_t));
-            if (!url.empty()) SecureZeroMemory(url.data(), url.size());
+            auto config = usagecmd::load();
+            auto value = wideText(config.text.c_str());
+            for (size_t pos = 0; (pos = value.find(L'\n', pos)) != std::wstring::npos; ++pos) {
+                if (!pos || value[pos - 1] != L'\r') value.insert(pos++, 1, L'\r');
+            }
+            SetDlgItemTextW(window_, IDC_COMMAND_TEXT, value.c_str());
+            CheckDlgButton(window_, IDC_COMMAND_MODE, config.enabled ? BST_CHECKED : BST_UNCHECKED);
+            commandLoaded_ = true;
         } catch (const std::exception&) {}
     }
     auto tr = [&](auto ru, auto en) { return s.russian ? ru : en; };
@@ -360,19 +334,19 @@ void Preferences::sync(const menu::State& s) {
         if (id == IDC_PREVIEW) label += indicator::preview(s.limits, s.style, std::time(nullptr), s.russian);
         if (id == IDC_VERSION && release::current) label = L"QuotaBar · build-" + std::to_wstring(release::current);
         if (id == IDC_UPDATE && s.checkingRelease) label = tr(L"Проверка…", L"Checking…");
-        if (id == IDC_PROXY_URL) set(IDC_PROXY_URL_LABEL,label);
-        else if (id != IDC_EMAIL) set(id, label);
+        if (id != IDC_EMAIL) set(id, label);
     }
     const auto& email = s.limits.email;
     int n = MultiByteToWideChar(CP_UTF8, 0, email.data(), static_cast<int>(email.size()), nullptr, 0);
     std::wstring wide(n, 0);
     if (n) MultiByteToWideChar(CP_UTF8, 0, email.data(), static_cast<int>(email.size()), wide.data(), n);
-    set(IDC_EMAIL, s.demo ? L"DEMO" : !s.signedIn ? tr(L"Вход не выполнен", L"Not signed in") :
-                   s.privacy ? L"example · user@example.com" : wide.empty() ? tr(L"Адрес недоступен", L"Email unavailable") : wide);
-    EnableWindow(ctl(IDC_LOGIN), !s.demo && !s.busy && (!s.signedIn || s.needsLogin));
-    EnableWindow(ctl(IDC_LOGOUT), !s.demo && !s.busy && s.signedIn);
+    set(IDC_EMAIL, s.demo ? L"DEMO" : !s.signedIn && !s.commandMode ? tr(L"Вход не выполнен", L"Not signed in") :
+                   s.privacy ? L"user@example.com" : wide.empty() ? tr(L"Адрес недоступен", L"Email unavailable") : wide);
+    EnableWindow(ctl(IDC_LOGIN), !s.commandMode && !s.demo && !s.busy && (!s.signedIn || s.needsLogin));
+    EnableWindow(ctl(IDC_LOGOUT), !s.commandMode && !s.demo && !s.busy && s.signedIn);
     EnableWindow(ctl(IDC_UPDATE), !s.checkingRelease);
-    EnableWindow(ctl(IDC_PROXY_URL), TRUE);
+    EnableWindow(ctl(IDC_COMMAND_SAVE), s.demo || commandLoaded_);
+    EnableWindow(ctl(IDC_COMMAND_MODE), s.demo || commandLoaded_);
     EnableWindow(ctl(IDC_UNINSTALL), !s.demo && !s.busy && !s.checkingRelease);
     auto check=[&](int id,bool value) { CheckDlgButton(window_,id,value ? BST_CHECKED : BST_UNCHECKED); };
     check(IDC_SHOW_QUOTA_ICON,s.style.icon);

@@ -50,7 +50,7 @@ for section in schema['sections']:
                 x = 45 if k == 'SERVER' else 90
                 block += [f'LTEXT "", {id}_LABEL, 8,{y+2},{x-9},11', f'COMBOBOX {id},{x},{y},{204-x},100,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP']
             elif kind == 'edit':
-                block += [f'LTEXT "", {id}_LABEL, 8,{y},196,11', f'EDITTEXT {id},8,{y+12},196,27,ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP']
+                block += [f'LTEXT "", {id}_LABEL, 8,{y},196,11', f'EDITTEXT {id},8,{y+12},196,72,ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP']
             elif kind == 'button':
                 block.append(f'PUSHBUTTON "",{id},{8+100*i},{y},96,16')
             elif kind == 'secret':
@@ -58,7 +58,7 @@ for section in schema['sections']:
             elif kind == 'toggle': block.append(f'AUTOCHECKBOX "",{id},8,{y},196,12')
             elif kind == 'value': block.append(f'LTEXT "",{id},8,{y},196,12,SS_NOPREFIX | SS_ENDELLIPSIS')
             else: raise ValueError(kind)
-        y += {'choice':16,'edit':42,'secret':53,'button':18,'toggle':14,'value':14,'footer':0}[cells[0]['type']]
+        y += {'choice':16,'edit':87,'secret':53,'button':18,'toggle':14,'value':14,'footer':0}[cells[0]['type']]
     y += 3
     controls += [f'GROUPBOX "",IDC_{section["id"]},3,{first},206,{y-first}', *block]; y += 3
     height = max(height, y+2)

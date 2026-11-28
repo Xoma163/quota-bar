@@ -34,6 +34,8 @@ bool apply(Object& state,const std::string& command) {
 
 void attach(Object& view) {
     bool ru=flag(view,"russian"), signedIn=flag(view,"signedIn"), busy=flag(view,"busy");
+    const bool commandMode=view.count("commandMode") && flag(view,"commandMode");
+    const bool accountAvailable=!commandMode && !view.count("sourceUnavailable");
     view["title"]=str(ru?schema::titleRu:schema::titleEn);
     if(view.count("latestBuild")) {
         int n=num(view,"latestBuild"); std::string notice;
@@ -74,11 +76,12 @@ void attach(Object& view) {
         } else if (key=="SHOW_QUOTA_ICON") { value=flag(view,"icon")?"1":"0"; command=key+"="+(value=="1"?"0":"1"); }
         else if(key=="RECOVER_WEEK" || key=="RECOVER_FIVE") { value=flag(view,key.c_str())?"1":"0"; command=key+"="+(value=="1"?"0":"1"); }
         else if (key=="PREVIEW") label+=view.at("preview").get<std::string>();
-        else if(key=="EMAIL" && signedIn && flag(view,"private")) label="example · user@example.com";
-        else if (key=="EMAIL") label=signedIn?(view.at("email").get<std::string>().empty()?(ru?"Адрес недоступен":"Email unavailable"):view.at("email").get<std::string>()):(ru?"Вход не выполнен":"Not signed in");
+        else if (key=="COMMAND_MODE") value=commandMode?"1":"0";
+        else if(key=="EMAIL" && (signedIn || commandMode) && flag(view,"private")) label="user@example.com";
+        else if (key=="EMAIL") label=(signedIn || commandMode)?(view.at("email").get<std::string>().empty()?(ru?"Адрес недоступен":"Email unavailable"):view.at("email").get<std::string>()):(ru?"Вход не выполнен":"Not signed in");
         else if (key=="VERSION" && release::current) label="QuotaBar · build-"+std::to_string(release::current);
-        else if (key=="LOGIN") { command="login"; enabled &= !signedIn || flag(view,"needsLogin"); }
-        else if (key=="LOGOUT") { command="logout"; enabled &= signedIn; }
+        else if (key=="LOGIN") { command="login"; enabled &= accountAvailable && (!signedIn || flag(view,"needsLogin")); }
+        else if (key=="LOGOUT") { command="logout"; enabled &= accountAvailable && signedIn; }
         else if (key=="GITHUB") command="github";
         else if (key=="UPDATE") command="updates";
         else if (key=="UNINSTALL") command="uninstall";

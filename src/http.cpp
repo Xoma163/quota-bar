@@ -1,6 +1,4 @@
 #include "http.h"
-#include "global_proxy.h"
-#include "proxy_curl_win.h"
 #include <windows.h>
 #include <winhttp.h>
 #include <memory>
@@ -15,7 +13,7 @@ Handle checked(HINTERNET handle) {
 }
 
 struct Transfer {
-    proxycurl::Handle ready{CreateEventW(nullptr, FALSE, FALSE, nullptr), CloseHandle};
+    std::unique_ptr<void, decltype(&CloseHandle)> ready{CreateEventW(nullptr, FALSE, FALSE, nullptr), CloseHandle};
     std::string body;
     char chunk[8192];
     DWORD status = 0, bytes = 0;
@@ -34,16 +32,11 @@ void CALLBACK completed(HINTERNET, DWORD_PTR context, DWORD status, void*, DWORD
 }
 
 Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& headers,
-                 const std::string& body, std::size_t limit, bool release,const std::string* draft=nullptr) {
+                 const std::string& body, std::size_t limit, bool release) {
     const auto deadline = GetTickCount64() + 5000;
     std::wstring destination = host, target = path;
     INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT;
     DWORD access = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
-    const auto proxy = draft?*draft:proxysettings::load();
-    if (!proxy.empty()) {
-        auto url = L"https://" + destination + L":" + std::to_wstring(port) + target;
-        return proxycurl::send(proxysettings::curlUrl(proxy), url, headers, body, limit, release, deadline);
-    }
     auto session = checked(WinHttpOpen(L"QuotaBar/0.1", access, nullptr, nullptr, WINHTTP_FLAG_ASYNC));
     if (!WinHttpSetTimeouts(session.get(), 5000, 5000, 5000, 5000))
         throw std::runtime_error("Network error");
@@ -52,7 +45,7 @@ Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& h
                                               nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE));
     DWORD redirect = release ? WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     DWORD disabled = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
-    if ((release || draft) && !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof disabled))
+    if (release && !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof disabled))
         throw std::runtime_error("Network error");
     if (!WinHttpSetOption(request.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof redirect))
         throw std::runtime_error("Network error");
@@ -109,12 +102,3 @@ std::string releaseAsset(const std::wstring& path, std::size_t limit) {
 }
 
 }
-int proxysettings::probeStatus(const std::string& draft) {
-    try {curlUrl(draft);} catch(...){return -1;}
-    auto start=GetTickCount64();
-    try {
-        auto status=http::perform(L"chatgpt.com",L"/backend-api/wham/usage",{}, {},1024*1024,false,&draft).status;
-        return static_cast<int>(status);
-    } catch(...) {return GetTickCount64()-start>=5000?-2:0;}
-}
-bool proxysettings::test(const std::string& draft){auto s=probeStatus(draft);return s==200 || s==401;}

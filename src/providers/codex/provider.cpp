@@ -18,7 +18,6 @@ constexpr auto clientId = "app_EMoamEEZ73f0CkXaXp7hrann"; // Public Codex OAuth 
 constexpr auto jsonHeader = L"Content-Type: application/json\r\n";
 std::string accessToken;
 std::string sessionEmail;
-std::string sessionAlias;
 
 void saveTokens(const json::Value& tokens) {
     const auto access = json::required(tokens, "access_token");
@@ -30,8 +29,6 @@ void saveTokens(const json::Value& tokens) {
     const auto& id = tokens.get("id_token");
     sessionEmail = id.is<std::string>() ? identity::tokenEmail(id.get<std::string>()) : std::string{};
     if (sessionEmail.empty()) sessionEmail = identity::tokenEmail(access);
-    sessionAlias=id.is<std::string>() ? identity::tokenField(id.get<std::string>(),true) : std::string{};
-    if(sessionAlias.empty()) sessionAlias=identity::tokenField(access,true);
 }
 
 void exchange(const std::string& form) {
@@ -51,7 +48,6 @@ http::Response usageRequest(const wchar_t* path = L"/backend-api/wham/usage") {
 quota::Snapshot snapshotFrom(const http::Response& reply) {
     auto snapshot = parseUsage(reply.checked());
     if (snapshot.email.empty()) snapshot.email = sessionEmail;
-    snapshot.nickname=sessionAlias;
     if (snapshot.resetCredits != 0) {
         try {
             auto details = usageRequest(L"/backend-api/wham/rate-limit-reset-credits");
@@ -83,7 +79,6 @@ SignOutResult signOut() {
     }
     accessToken.clear();
     sessionEmail.clear();
-    sessionAlias.clear();
     try { vault::clear(); }
     catch (const std::exception&) { return {confirmed, false}; }
     return {confirmed, true};

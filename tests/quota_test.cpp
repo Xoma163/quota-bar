@@ -1,6 +1,5 @@
 #include "quota.h"
 #include "providers/codex/device_page.h"
-#include "global_proxy.h"
 #include "providers/codex/usage.h"
 #include "usage_health.h"
 #include "indicator.h"
@@ -17,11 +16,6 @@ void check(bool condition, const char* message) {
 }
 
 int main() {
-    check(proxysettings::curlUrl("socks5://u:p%40ss@localhost:1080")=="socks5h://u:p%40ss@localhost:1080","proxy-side DNS");
-    check(proxysettings::curlUrl("http://localhost:3128")=="http://localhost:3128","HTTP proxy");
-    for(auto s:{"http://bad:pass@host:0","http://host:3128/path","http://u:p@evil@host:123","socks5://host:80\r\n"}) {
-        bool bad=false;try{proxysettings::curlUrl(s);}catch(const std::exception&){bad=true;}check(bad,"invalid proxy accepted");
-    }
     using account::codex::codexDevicePage;
     check(codexDevicePage("","")=="https://auth.openai.com/codex/device","official verification issuer");
     std::string complete="https://auth.openai.com/codex/device?user_code=TEST";

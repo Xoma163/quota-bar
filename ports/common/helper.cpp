@@ -11,7 +11,8 @@
 #include "vault.h"
 #include "providers/codex/device_page.h"
 #include "http.h"
-#include "global_proxy.h"
+#include "usage_command.h"
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <sys/wait.h>
@@ -95,12 +96,12 @@ void record(Object& state, const quota::Snapshot& snapshot, std::time_t now) {
     set("five", "fiveReset", snapshot.fiveHour);
     put(state, "credits", snapshot.resetCredits.value_or(-1));
     state["email"]=Value(privateDisplay()?std::string{}:snapshot.email);
-    state["nickname"]=Value(privateDisplay()?std::string{}:snapshot.nickname);
+    state.erase("nickname");
     put(state, "updated", now);
     put(state, "failed", 0);
 }
 
-Object view(const Object& state, std::time_t now, bool busy) {
+Object view(const Object& state, std::time_t now, bool busy, bool commandMode=false) {
     auto mode = language::mode(number(state, "language"));
     bool ru = language::russian(mode, desktop::russian());
     bool five = number(state, "week", -1) < 0 || (number(state, "short") && number(state, "five", -1) >= 0);
@@ -116,17 +117,20 @@ Object view(const Object& state, std::time_t now, bool busy) {
     const int interval=polling::validated(number(state,"interval",10));
     auto updated = static_cast<std::time_t>(number(state, "updated"));
     std::string info;
-    if (updated) {
+    if (state.count("updated")) {
         char time[32]{};
         std::strftime(time, sizeof time, "%H:%M", std::localtime(&updated));
         info = std::string(ru ? "Данные на " : "Updated at ") + time;
-    } else info = ru ? "Войдите для просмотра лимитов" : "Sign in to see usage";
-    if (number(state, "failed")) info += " · "+utf8(health::reason(static_cast<health::Failure>(number(state,"failure",health::Other)),ru));
+    } else if (commandMode) info = ru ? "Нет данных от команды" : "No usage data from command";
+    else info = ru ? "Войдите для просмотра лимитов" : "Sign in to see usage";
+    if (number(state, "failed")) info += " · "+(commandMode ?
+        std::string(ru?"Не удалось получить лимиты из команды":"Could not read usage from command") :
+        utf8(health::reason(static_cast<health::Failure>(number(state,"failure",health::Other)),ru)));
     if (busy) info += " …";
     if(number(state,"notificationFailed")) info+=ru?" · Не удалось показать уведомление. Проверьте службу уведомлений.":" · Notification failed. Check your desktop notification service.";
     if(number(state,"resetDetailsFailed")) info+=ru?" · Подробности сбросов недоступны.":" · Reset details unavailable.";
     Object out{{"label", Value(label)}, {"status", Value(info)},
-               {"stale", Value(!updated || number(state, "failed") != 0 || now - updated > interval*60+60)},
+               {"stale", Value(!state.count("updated") || number(state, "failed") != 0 || now - updated > interval*60+60)},
                {"both", Value(number(state, "week", -1) >= 0 && number(state, "five", -1) >= 0)},
                {"short", Value(five)}, {"busy", Value(busy)}};
     put(out, "threshold", number(state, "threshold", -1));
@@ -138,9 +142,14 @@ Object view(const Object& state, std::time_t now, bool busy) {
     out["providerId"] = Value(std::string(provider.id));
     out["providerHeading"] = Value(std::string(provider.menuHeading));
     out["usageUrl"] = Value(std::string(provider.usageUrl));
-    out["signedIn"] = Value(number(state, "signedIn") != 0);
-    out["needsLogin"] = Value(number(state,"failed") && number(state,"failure")==health::Auth);
-    out["accountLabel"]=Value(identity::menuAccount(provider.name,number(state,"signedIn")!=0,privateDisplay(),ru,stringValue("nickname",""),stringValue("email","")));
+    const bool signedIn = !commandMode && number(state, "signedIn") != 0;
+    out["signedIn"] = Value(signedIn);
+    out["commandMode"] = Value(commandMode);
+    out["usageAvailable"] = Value(commandMode ? bool(snapshot.fiveHour || snapshot.weekly) : signedIn);
+    out["needsLogin"] = Value(!commandMode && number(state,"failed") && number(state,"failure")==health::Auth);
+    auto email=stringValue("email","");
+    out["accountLabel"]=Value(commandMode ? (privateDisplay()?"user@example.com":email.empty()?(ru?"Источник: команда":"Source: command"):email) :
+        identity::menuAccount(provider.name,signedIn,privateDisplay(),ru,email));
     put(out, "credits", number(state, "credits", -1));
     put(out,"interval",interval); out["FORMAT"]=Value(format); out["LIMIT"]=Value(limit);
     out["hasFive"]=Value(bool(snapshot.fiveHour)); out["hasWeek"]=Value(bool(snapshot.weekly));
@@ -181,14 +190,17 @@ Object run(const std::string& command) {
             return out;
         }
     }
-    if (!locked) return view(state, now, true);
-    if(command=="uninstall-confirmed") {
-        boundedSignOut();
+    usagecmd::Config source{};
+    bool sourceLoaded=true;
+    try { source=usagecmd::load(); } catch(const std::exception&) { sourceLoaded=false; }
+    if(locked && command=="uninstall-confirmed") {
+        if(sourceLoaded && !source.enabled) boundedSignOut();
         bool cleared=true;
-        try { vault::clear(); proxysettings::save({}); } catch(...) { cleared=false; }
+        try { vault::clear(); } catch(...) { cleared=false; }
         for(auto name:{"state.json","state.json.new"})
             if(unlink((dir/name).c_str()) && errno!=ENOENT) throw std::runtime_error("Cannot remove local data");
         if(!cleared) throw std::runtime_error("Cannot clear credentials");
+        usagecmd::clear();
         for(auto name:{"connection.json","connection.json.new"})
             if(unlink((dir/name).c_str()) && errno!=ENOENT) throw std::runtime_error("Cannot remove connection settings");
 #ifndef __APPLE__
@@ -198,9 +210,23 @@ Object run(const std::string& command) {
         if(rmdir(dir.c_str()) && errno!=ENOTEMPTY && errno!=EEXIST) throw std::runtime_error("Cannot remove state directory");
         return {{"uninstalled",Value(true)}};
     }
+    if(!sourceLoaded) {
+        auto out=view(state,now,!locked,number(state,"commandMode")!=0);
+        const bool ru=out.at("russian").get<bool>();
+        auto msg=Value(std::string(ru?"Не удалось прочитать настройки источника данных.":"Could not read usage source settings."));
+        out["status"]=out["tooltip"]=msg;
+        out["stale"]=Value(true);
+        out["sourceUnavailable"]=Value(true);
+        if(command!="status") out["notice"]=msg;
+        return out;
+    }
+    const bool commandMode=source.enabled;
+    if(commandMode != (number(state,"commandMode")!=0)) clearAccount(state);
+    put(state,"commandMode",commandMode);
+    if(!locked) return view(state,now,true,commandMode);
     if(command.rfind("page-general=",0)==0 || command.rfind("page-codex=",0)==0) {
         const bool general=command.rfind("page-general=",0)==0;
-        auto out=view(state,now,false);bool ru=out.at("russian").get<bool>();
+        auto out=view(state,now,false,commandMode);bool ru=out.at("russian").get<bool>();
         try {
             Object draft=state;
             for(auto pos=command.find('=')+1;pos<command.size();) {
@@ -219,20 +245,25 @@ Object run(const std::string& command) {
                 if(end==command.npos) break;pos=end+1;
             }
             writeState(path,draft);
-            out=view(draft,now,false);out["applied"]=Value(true);
+            out=view(draft,now,false,commandMode);out["applied"]=Value(true);
         } catch(const std::exception&) {out["notice"]=Value(std::string(ru?"Не удалось применить настройки. Проверьте значения и доступ к файлам.":"Could not apply settings. Check the values and file permissions."));}
         return out;
     }
-    if(command=="peek") return view(state,now,false);
-    if(form::apply(state,command)) { writeState(path,state); return view(state,now,false); }
-    if(command=="updates") { auto result=view(state,now,false); put(result,"latestBuild",release::latest()); put(result,"currentBuild",release::current); return result; }
+    if(command=="peek") return view(state,now,false,commandMode);
+    if(form::apply(state,command)) { writeState(path,state); return view(state,now,false,commandMode); }
+    if(command=="updates") { auto result=view(state,now,false,commandMode); put(result,"latestBuild",release::latest()); put(result,"currentBuild",release::current); return result; }
     if (command == "language=system" || command == "language=ru" || command == "language=en") {
         put(state, "language", command == "language=ru" ? 1 : command == "language=en" ? 2 : 0);
         writeState(path, state);
-        return view(state, now, false);
+        return view(state,now,false,commandMode);
     }
     const auto mode = language::mode(number(state, "language"));
     const bool ru = language::russian(mode, desktop::russian());
+    if (commandMode && (command=="login" || command=="logout")) {
+        auto out=view(state,now,false,commandMode);
+        out["notice"]=Value(std::string(ru?"Вход и выход недоступны при использовании команды.":"Sign-in and sign-out are unavailable in command mode."));
+        return out;
+    }
     bool refresh = command == "login" || command == "refresh";
     if (command == "logout") {
         const auto result = account::signOut();
@@ -241,7 +272,7 @@ Object run(const std::string& command) {
         put(state, "language", static_cast<int>(mode));
         put(state, "next", now + 600);
         writeState(path, state);
-        auto out = view(state, now, false);
+        auto out = view(state,now,false,commandMode);
         out["revocationConfirmed"] = Value(result.revocationConfirmed);
         if (!result.revocationConfirmed) out["status"] = Value(std::string(ru ?
             "Токен удалён с устройства. Отзыв на стороне OpenAI не подтверждён." :
@@ -260,43 +291,51 @@ Object run(const std::string& command) {
     std::string loginNotice;
     bool loginCompleted=false;
     auto seconds=polling::validated(number(state,"interval",10))*60;
-    if(command=="status" && number(state,"failed") && number(state,"failure")==health::Offline && desktop::online()) refresh=true;
+    if(!commandMode && command=="status" && number(state,"failed") && number(state,"failure")==health::Offline && desktop::online()) refresh=true;
     if (refresh || now >= next || next > now + seconds) {
         try {
             if (command == "login") account::signIn([ru](const std::string& code,const std::string& supplied,const std::string& complete, const account::Ready& ready) {
                 return desktop::presentCode(code,account::codex::codexDevicePage(supplied,complete),ru,ready);
             }, [] { return false; });
             loginCompleted=command=="login";
-            bool signedIn = account::signedIn();
+            bool signedIn = !commandMode && account::signedIn();
             if(loginCompleted && !signedIn) throw std::runtime_error("Sign in required");
             put(state, "signedIn", signedIn);
-            if (signedIn) {
-                auto snapshot=account::readUsage();
-                auto recovery=health::observe(snapshot,number(state,"depleted"),
-                    (number(state,"RECOVER_WEEK")?1:0)|(number(state,"RECOVER_FIVE")?2:0));
-                put(state,"depleted",recovery.depleted);
+            if (commandMode || signedIn) {
+                auto snapshot=commandMode?usagecmd::read():account::readUsage();
+                now=std::time(nullptr);
+                auto observed=std::min(snapshot.observedAt.value_or(now),now);
+                auto previous=number(state,"updated");
                 auto notify=[&](const std::string& msg){put(state,"notificationFailed",!desktop::notify(msg));};
-                if(recovery.restored) notify(utf8(health::recoveryText(recovery.restored,ru)));
                 put(state,"resetDetailsFailed",snapshot.resetDetailsFailed);
-                record(state,snapshot,now=std::time(nullptr));
-                const auto selected=view(state,now,false).at("LIMIT").get<std::string>();
-                const bool useFive = number(state,"week",-1)<0 || (selected=="five" && number(state,"five",-1)>=0);
-                for (bool five : {false, true}) {
-                    if (number(state, five ? "fiveReset" : "weekReset") <= now) continue;
-                    const auto pct = number(state, five ? "five" : "week");
-                    const auto tag = five ? "fiveLatched" : "weekLatched";
-                    const auto action = quota::alertAction(pct, number(state, "threshold", -1), number(state, tag) != 0);
-                    if (action == quota::AlertAction::Rearm) put(state, tag, 0);
-                    if (action == quota::AlertAction::Notify && (selected=="both" || five == useFive)) {
-                        notify((ru ? "Осталось " : "Remaining: ") + std::to_string(pct) + "%");
-                        put(state, tag, 1);
+                record(state,snapshot,observed);
+                if(!commandMode || (now-observed<=seconds+60 && (!snapshot.observedAt || observed>previous))) {
+                    auto recovery=health::observe(snapshot,number(state,"depleted"),
+                        (number(state,"RECOVER_WEEK")?1:0)|(number(state,"RECOVER_FIVE")?2:0));
+                    put(state,"depleted",recovery.depleted);
+                    if(recovery.restored) notify(utf8(health::recoveryText(recovery.restored,ru)));
+                    const auto selected=view(state,now,false,commandMode).at("LIMIT").get<std::string>();
+                    const bool useFive = number(state,"week",-1)<0 || (selected=="five" && number(state,"five",-1)>=0);
+                    for (bool five : {false, true}) {
+                        if (number(state, five ? "fiveReset" : "weekReset") <= now) continue;
+                        const auto pct = number(state, five ? "five" : "week");
+                        const auto tag = five ? "fiveLatched" : "weekLatched";
+                        const auto action = quota::alertAction(pct, number(state, "threshold", -1), number(state, tag) != 0);
+                        if (action == quota::AlertAction::Rearm) put(state, tag, 0);
+                        if (action == quota::AlertAction::Notify && (selected=="both" || five == useFive)) {
+                            notify((ru ? "Осталось " : "Remaining: ") + std::to_string(pct) + "%");
+                            put(state, tag, 1);
+                        }
                     }
                 }
             } else { clearAccount(state); }
         } catch (const std::exception& e) {
             if(auto start=dynamic_cast<const account::DeviceStartError*>(&e)) loginNotice=account::deviceStartMessage(start->status,ru);
             put(state,"failed",1);
-            auto failure=health::classify(e.what(),desktop::online()); put(state,"failure",failure);
+            auto failure=commandMode?health::Other:health::classify(e.what(),desktop::online()); put(state,"failure",failure);
+            if(commandMode && command=="refresh") loginNotice=ru?
+                "Не удалось получить лимиты. Проверьте команду и её вывод JSON.":
+                "Could not read usage. Check the command and its JSON output.";
             if(loginNotice.empty() && (command=="login" || command=="refresh") && std::string_view(e.what())!="Cancelled")
                 loginNotice=utf8(health::failureNotice(failure,ru,loginCompleted,command=="login"));
             if(failure==health::Connection) seconds=std::min(seconds,60);
@@ -307,9 +346,9 @@ Object run(const std::string& command) {
             if (reset > now && reset < next) next = reset;
         }
         put(state, "next", next);
-    } else if (command == "status") return view(state, now, false);
+    } else if (command == "status") return view(state,now,false,commandMode);
     writeState(path, state);
-    auto result=view(state,std::time(nullptr),false);
+    auto result=view(state,std::time(nullptr),false,commandMode);
     if(!loginNotice.empty()) result["notice"]=Value(loginNotice);
     return result;
 }
@@ -322,7 +361,6 @@ int main(int argc, char** argv) {
         if(argc==2 && std::string_view(argv[1])=="--uninstall-logout-worker") return account::signOut().localCredentialsCleared?0:1;
 #ifndef __APPLE__
         extern int linuxPreferences();
-        if(argc==4 && std::string_view(argv[1])=="--download-user-update") return http::downloadUpdateAsset(argv[2],argv[3])?0:1;
         for(int i=1;i<argc;++i) if(std::string_view(argv[i])=="--privacy") setenv("QUOTABAR_PRIVACY","1",1);
         if(argc>1 && std::string_view(argv[1])=="settings") return linuxPreferences();
 #endif

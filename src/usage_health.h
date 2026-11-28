@@ -41,7 +41,7 @@ inline std::wstring failureNotice(Failure f,bool ru,bool loginCompleted,bool dur
     case Format: return text+(duringLogin && !loginCompleted ? (ru?L"Ответ сервера не подходит для входа по коду Codex.":L"The server response does not support Codex device sign-in.") : (ru?L"В ответе нет данных о недельном или пятичасовом лимите в формате Codex. Проверьте, поддерживает ли сервер запрос лимитов.":L"The response contains no readable weekly or five-hour Codex quota. Check that the server supports quota requests."));
     case Limited: return text+(ru?L"Слишком много запросов (429). Подождите и попробуйте позже.":L"Too many requests (429). Wait before trying again.");
     case Vault: return text+(ru?L"Разблокируйте системное хранилище учётных данных и попробуйте снова.":L"Unlock your system credential store and try again.");
-    case Offline: case Connection: return text+(ru?L"Нет связи с OpenAI. Проверьте сеть и настройки прокси.":L"Cannot reach OpenAI. Check your network and proxy settings.");
+    case Offline: case Connection: return text+(ru?L"Нет связи с OpenAI. Проверьте сеть.":L"Cannot reach OpenAI. Check your network.");
     case Service: return text+(ru?L"На стороне сервера произошла ошибка. Попробуйте позже.":L"The server reported an error. Try again later.");
     default: return text+(ru?L"Проверьте настройки OpenAI Codex и повторите попытку.":L"Check your OpenAI Codex settings and try again.");
     }
@@ -66,7 +66,11 @@ inline std::wstring recoveryText(int mask,bool ru) {
 inline std::wstring tooltip(const quota::Snapshot& s,bool ru,const std::wstring& status) {
     std::wstring result;
     auto add=[&](const std::optional<quota::Window>& w,const wchar_t* name){
-        if(w) result += std::wstring(name)+std::to_wstring(w->remaining)+(ru?L"% · сброс ":L"% · resets ")+indicator::resetDate(w->reset)+L"\n";
+        if(w) {
+            result += std::wstring(name)+std::to_wstring(w->remaining)+L"%";
+            if(w->reset) result += std::wstring(ru?L" · сброс ":L" · resets ")+indicator::resetDate(w->reset);
+            result += L"\n";
+        }
     };
     add(s.weekly,ru?L"Недельный: ":L"Weekly: "); add(s.fiveHour,ru?L"5 часов: ":L"5 hours: ");
     return result+status;

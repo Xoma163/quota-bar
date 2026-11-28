@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as home:
 
     assert [f['id'] for f in run('peek')['fields']] == expected
     assert not set(expected).intersection({'CONNECTION','SERVER','ROUTE_ADDRESS','ROUTE_TEST'})
-    assert 'PROXY_URL' in expected
+    assert 'COMMAND_TEXT' in expected
     form = run('peek')
     assert form['THEME']=='system'
     for theme in ('dark','light','system'):
@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as home:
     assert pages['EMAIL'] == pages['LIMIT'] == pages['THRESHOLD'] == 'openai-codex'
     assert pages['VERSION'] == pages['UNINSTALL'] == 'about'
     assert not any(f['kind']=='footer' for f in form['fields'])
-    assert pages['PROXY_SAVE']==pages['PROXY_TEST']=='general'
+    assert pages['COMMAND_SAVE']==pages['COMMAND_MODE']==pages['COMMAND_TEXT']=='openai-codex'
     assert 'ABOUT_APPLY' not in pages
     before=(folder/'state.json').read_bytes()
     assert 'notice' in run('page-general=THEME=light;threshold=60')
@@ -59,4 +59,4 @@ with tempfile.TemporaryDirectory() as home:
     state_file.write_text(json.dumps(state))
     hidden = subprocess.check_output([helper, 'peek', '--privacy', '--form'], env=env)
     assert b'fixture@example.test' not in hidden and json.loads(hidden)['signedIn']
-    assert json.loads(hidden)['accountLabel'].endswith('OpenAI Codex · example') and b'user@example.com' in hidden
+    assert json.loads(hidden)['accountLabel'].endswith('OpenAI Codex · user@example.com') and b'user@example.com' in hidden

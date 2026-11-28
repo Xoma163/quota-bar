@@ -10,12 +10,14 @@ QuotaBar shows your weekly and five-hour Codex limits side by side. Turn on aler
 
 **Features:**
 
-- HTTP and SOCKS5 proxies, with optional username and password.
+- Read limits from the official API or from a trusted local shell command. Under **OpenAI Codex**, save the command and enable command mode. It runs without a terminal and must emit one UTF-8 JSON object within five seconds. Missing or `null` values mean unknown, not zero.
 - Native indicator on the Windows taskbar, macOS menu bar, and GNOME and KDE Plasma panels.
 - Show one or both limits as a percentage, reset countdown, or reset date. The menu also shows available resets.
 - Set a low-quota threshold and choose recovery alerts separately for each limit.
 - Quota readings refresh at the interval you choose or when you refresh manually.
 - Check for updates, install them in supported builds, or uninstall from Settings.
+
+Command output example: `{"observed_at":1795838400,"account":{"email":"user@example.com"},"windows":[{"windowDurationMins":10080,"usedPercent":85,"resetsAt":1796028388}],"resets":{"availableCount":2,"expiresAt":[1797115414,1798265721]}}`. Use `300` for the five-hour window. Timestamps are Unix seconds. `account.email` is optional; login names are ignored.
 
 **Download:**
 

@@ -26,6 +26,7 @@ struct State {
     bool privacy;
     int recoverMask;
     bool needsLogin;
+    bool commandMode=false;
 };
 int show(HWND owner, const State& state);
 }

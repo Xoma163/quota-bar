@@ -19,12 +19,7 @@ tmp=$(mktemp -d "$root/.update.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 download() {
-    state=${XDG_STATE_HOME:-$HOME/.local/state}/codex-quota-bar
-    if [ -e "$state/proxy.conf" ] || [ -e "$state/proxy.enabled" ]; then
-        "$root/current/bin/codex-quota-bar" --download-user-update "${tag#build-}" "$1" > "$1"
-    else
-        curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error --max-time 5 -o "$1" "https://github.com/Xoma163/quota-bar/releases/download/$tag/$1"
-    fi
+    curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error --max-time 5 -o "$1" "https://github.com/Xoma163/quota-bar/releases/download/$tag/$1"
 }
 download SHA256SUMS.txt
 download SHA256SUMS.sig

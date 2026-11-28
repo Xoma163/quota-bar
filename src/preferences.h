@@ -12,6 +12,5 @@ private:
     static INT_PTR CALLBACK procedure(HWND, UINT, WPARAM, LPARAM);
     HWND window_{};
     bool demo_{true};
-    bool proxyLoaded_{};
-    UINT_PTR proxyTest_{};
+    bool commandLoaded_{};
 };

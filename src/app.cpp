@@ -9,6 +9,7 @@
 #include "providers/codex/device_page.h"
 #include "poll_interval.h"
 #include "release.h"
+#include "usage_command.h"
 #include <shellapi.h>
 #include <sensapi.h>
 
@@ -31,16 +32,13 @@ bool russianUI(language::Mode mode) {
 Application::Application(bool demo,bool privacy)
     : intervalMinutes_(polling::validated(settings::read(L"intervalMinutes", 10))), monitor_(settings::read(L"monitor", 0)),
       languageMode_(language::mode(settings::read(L"language", 0))), demo_(demo), russian_(russianUI(languageMode_)),
-      signedIn_(false), threshold_(settings::read(L"threshold", -1)),
-      alertMask_(demo ? 0 : settings::read(L"alertMask", 0)), privacy_(privacy),
-      recoverMask_(settings::read(L"recoverMask",0)), depleted_(demo ? 0 : settings::read(L"depleted",0)) {
+      signedIn_(false), threshold_(settings::read(L"threshold", -1)), alertMask_(0), privacy_(privacy),
+      recoverMask_(settings::read(L"recoverMask",0)), depleted_(0) {
     int limits = settings::read(L"displayLimits", settings::read(L"fiveHour", 0) ? 1 : 0);
     int format = settings::read(L"displayFormat", 0);
     style_.limits = static_cast<indicator::Limits>(limits >= 0 && limits <= 2 ? limits : 0);
     style_.format = static_cast<indicator::Format>(format >= 0 && format <= 3 ? format : 0);
     style_.icon = settings::read(L"showIcon", 1) != 0;
-    if(!demo) try { signedIn_=account::signedIn(); }
-    catch(const std::exception&) { vaultUnavailable_=true; failure_=health::Vault; }
 }
 
 const wchar_t* Application::tr(const wchar_t* ru, const wchar_t* en) const { return russian_ ? ru : en; }
@@ -108,7 +106,13 @@ LRESULT Application::handle(UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 void Application::refresh(bool login, bool manual) {
-    if (busy() || quitting_) return;
+    if (quitting_) return;
+    if (busy()) {
+        if (manual) refreshQueued_ = true;
+        return;
+    }
+    refreshQueued_ = false;
+    const bool firstRead = !nextRead_;
     nextRead_ = GetTickCount64() + intervalMinutes_ * 60000ULL;
     if (demo_) {
         if (!updated_) {
@@ -117,6 +121,27 @@ void Application::refresh(bool login, bool manual) {
             data_.resetExpiries = std::vector<std::optional<std::time_t>>{now + 86400, now + 7 * 86400};
         }
         updated_ = std::time(nullptr);
+        return;
+    }
+    bool useCommand = true;
+    try { useCommand = usagecmd::load().enabled; }
+    catch (const std::exception&) {}
+    if (firstRead || commandMode_ != useCommand) {
+        commandMode_ = useCommand;
+        data_ = {}; updated_ = resetChecked_ = 0;
+        error_.clear(); failure_ = health::None;
+        offlineSeen_ = retryNetwork_ = signedIn_ = vaultUnavailable_ = false;
+        removeAlert();
+        alertMask_ = settings::read(commandMode_ ? L"usageCommandAlertMask" : L"alertMask", 0);
+        depleted_ = settings::read(commandMode_ ? L"usageCommandDepleted" : L"depleted", 0);
+        if (!commandMode_) try { signedIn_ = account::signedIn(); }
+        catch (const std::exception&) { vaultUnavailable_ = true; failure_ = health::Vault; }
+    }
+    if (commandMode_) {
+        if (login) return;
+        interactiveRead_ = manual;
+        loginRead_ = false;
+        pending_ = std::async(std::launch::async, [] { return usagecmd::read(); });
         return;
     }
     if (!login && !signedIn_ && !vaultUnavailable_) return;
@@ -172,41 +197,53 @@ void Application::tick() {
                         L"Token removed from this device. Revocation by OpenAI was not confirmed.");
         if (!quitting_ && !error_.empty()) MessageBoxW(window_, error_.c_str(), L"QuotaBar", MB_ICONWARNING);
     }
-    if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    const bool readReady = pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    if (readReady && refreshQueued_) {
+        pending_ = {};
+        nextRead_ = 0;
+    } else if (readReady) {
         std::wstring notice;
         try {
             data_ = pending_.get();
             if(privacy_) data_.email.clear();
-            updated_ = std::time(nullptr);
+            updated_ = data_.observedAt.value_or(std::time(nullptr));
             error_.clear();
             failure_=health::None; retryNetwork_=false;
             auto recovery=health::observe(data_,depleted_,recoverMask_);
             if(recovery.depleted!=depleted_) {
                 depleted_=recovery.depleted;
-                if (!settings::write(L"depleted",depleted_)) OutputDebugStringW(L"QuotaBar: could not save depletion state.\n");
+                if (!settings::write(commandMode_ ? L"usageCommandDepleted" : L"depleted",depleted_)) OutputDebugStringW(L"QuotaBar: could not save depletion state.\n");
             }
             if (!quitting_) updateAlert(recovery.restored);
         } catch (const std::exception& e) {
-            std::string_view reason = e.what();
-            DWORD network=0;
-            failure_=health::classify(reason,IsNetworkAlive(&network)!=FALSE);
-            retryNetwork_=failure_==health::Connection || failure_==health::Offline;
-            offlineSeen_=failure_==health::Offline;
-            error_.clear();
-            if(auto start=dynamic_cast<const account::DeviceStartError*>(&e);start && !quitting_) {
-                auto text=account::deviceStartMessage(start->status,russian_);
-                auto n=MultiByteToWideChar(CP_UTF8,0,text.c_str(),-1,nullptr,0);
-                notice.resize(n); MultiByteToWideChar(CP_UTF8,0,text.c_str(),-1,notice.data(),n);
-            } else if (interactiveRead_ && !quitting_ && reason != "Cancelled") {
-                notice = health::failureNotice(failure_, russian_, loginCompleted_, loginRead_);
+            if (commandMode_) {
+                failure_ = health::Other;
+                if (interactiveRead_ && !quitting_)
+                    notice = tr(L"Не удалось получить лимиты из команды. Проверьте настройки источника данных.",
+                                L"Could not read quota from the command. Check the usage source settings.");
+            } else {
+                std::string_view reason = e.what();
+                DWORD network=0;
+                failure_=health::classify(reason,IsNetworkAlive(&network)!=FALSE);
+                retryNetwork_=failure_==health::Connection || failure_==health::Offline;
+                offlineSeen_=failure_==health::Offline;
+                error_.clear();
+                if(auto start=dynamic_cast<const account::DeviceStartError*>(&e);start && !quitting_) {
+                    auto text=account::deviceStartMessage(start->status,russian_);
+                    auto n=MultiByteToWideChar(CP_UTF8,0,text.c_str(),-1,nullptr,0);
+                    notice.resize(n); MultiByteToWideChar(CP_UTF8,0,text.c_str(),-1,notice.data(),n);
+                } else if (interactiveRead_ && !quitting_ && reason != "Cancelled") {
+                    notice = health::failureNotice(failure_, russian_, loginCompleted_, loginRead_);
+                }
             }
         }
-        try { signedIn_ = account::signedIn(); vaultUnavailable_=false; }
+        if (!commandMode_) try { signedIn_ = account::signedIn(); vaultUnavailable_=false; }
         catch(const std::exception&) { vaultUnavailable_=true; failure_=health::Vault; }
         nextRead_ = GetTickCount64() + (retryNetwork_ ? 60000ULL : intervalMinutes_ * 60000ULL);
         if (!notice.empty()) MessageBoxW(preferences_.handle() ? preferences_.handle() : window_,notice.c_str(),L"QuotaBar",MB_ICONWARNING);
     }
     if (quitting_) { if (!busy()) DestroyWindow(window_); return; }
+    if (refreshQueued_ && !busy()) refresh(false, true);
     if(retryNetwork_ && signedIn_ && !busy()) {
         DWORD network=0;
         if(!IsNetworkAlive(&network)) { offlineSeen_=true; nextRead_=GetTickCount64()+60000; }
@@ -242,24 +279,27 @@ void Application::showReleaseResult(int latest) {
 
 std::wstring Application::status() const {
     std::wstring result = tr(L"Данные на —", L"Updated at —");
-    if (updated_) {
-        std::tm local{};
-        localtime_s(&local, &updated_);
-        wchar_t time[24];
-        std::wcsftime(time, 24, L"%H:%M", &local);
+    std::tm local{};
+    if (updated_ && localtime_s(&local, &updated_) == 0) {
+        wchar_t time[24]{};
+        const auto format = !data_.observedAt ? L"%H:%M" : russian_ ? L"%d.%m.%Y %H:%M" : L"%Y-%m-%d %H:%M";
+        std::wcsftime(time, 24, format, &local);
         result = tr(L"Данные на ", L"Updated at ") + std::wstring(time);
+        if (data_.observedAt && std::difftime(std::time(nullptr), updated_) > intervalMinutes_ * 60)
+            result += tr(L" · Данные устарели", L" · Usage data is stale");
     }
     if (signingOut_.valid()) result += tr(L" · Выход из аккаунта…", L" · Signing out…");
     else if (pending_.valid()) result += tr(L" · Обновление…", L" · Updating…");
     else if (!error_.empty()) result += L" · " + error_;
-    if(failure_!=health::None) result += std::wstring(L" · ")+health::reason(failure_,russian_);
+    if(failure_!=health::None) result += std::wstring(L" · ")+(commandMode_ ?
+        tr(L"Не удалось получить данные из команды", L"Could not read usage from the command") : health::reason(failure_,russian_));
     if(data_.resetDetailsFailed) result+=tr(L" · Подробности сбросов недоступны.",L" · Reset details unavailable.");
     return result;
 }
 
 menu::State Application::uiState() const {
     return {data_, russian_, demo_, busy(), signedIn_, style_, threshold_, languageMode_, widget_.labelAtCursor(trayLabel_), status(),
-            intervalMinutes_, monitor_, Displays::enumerate(), checkingRelease_.valid(),privacy_,recoverMask_,failure_==health::Auth};
+            intervalMinutes_, monitor_, Displays::enumerate(), checkingRelease_.valid(),privacy_,recoverMask_,failure_==health::Auth,commandMode_};
 }
 
 void Application::openMenu() {
@@ -307,11 +347,11 @@ void Application::command(int cmd) {
     case menu::Updates:
         if (!installing_.valid() && !checkingRelease_.valid()) checkingRelease_ = std::async(std::launch::async, release::latest);
         break;
-    case menu::Login: if (!signedIn_ || failure_==health::Auth) refresh(true); break;
+    case menu::Login: if (!commandMode_ && (!signedIn_ || failure_==health::Auth)) refresh(true); break;
     case menu::Logout:
-        if (signedIn_ && !busy() && !quitting_) signingOut_ = std::async(std::launch::async, account::signOut);
+        if (!commandMode_ && signedIn_ && !busy() && !quitting_) signingOut_ = std::async(std::launch::async, account::signOut);
         break;
-    case menu::Usage: openUrl(window_, account::activeProvider().usageUrl, russian_); break;
+    case menu::Usage: if (!commandMode_) openUrl(window_, account::activeProvider().usageUrl, russian_); break;
     case menu::Startup:
         if (!settings::setStartAtLogin(!settings::startsAtLogin(),privacy_))
             MessageBoxW(window_, tr(L"Не удалось изменить автозапуск", L"Could not change startup setting"), L"QuotaBar", MB_ICONERROR);
@@ -366,7 +406,7 @@ void Application::command(int cmd) {
 void Application::setAlertMask(int mask) {
     if (mask == alertMask_) return;
     alertMask_ = mask;
-    if (!demo_ && !settings::write(L"alertMask", mask)) OutputDebugStringW(L"QuotaBar: could not save alert state.\n");
+    if (!demo_ && !settings::write(commandMode_ ? L"usageCommandAlertMask" : L"alertMask", mask)) OutputDebugStringW(L"QuotaBar: could not save alert state.\n");
 }
 
 void Application::updateAlert(int restored) {

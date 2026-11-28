@@ -10,9 +10,7 @@
 #include <unistd.h>
 
 #ifndef __APPLE__
-bool http::downloadUpdateAsset(const std::string&,const std::string&){std::abort();}
 #endif
-namespace proxysettings {void save(const std::string& raw){if(!raw.empty()) std::abort();}}
 namespace vault {
 std::string load() {
     auto mode=std::string_view(std::getenv("QB_FIXTURE_VAULT"));

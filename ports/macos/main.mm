@@ -1,17 +1,11 @@
 #import <AppKit/AppKit.h>
 #import "preferences.h"
-#include "../../src/global_proxy.h"
 #ifdef QUOTABAR_SPARKLE
 #import <Sparkle/Sparkle.h>
-#import "update_feed.h"
 #endif
 
 @interface QuotaBar : NSObject <NSApplicationDelegate>
 @end
-#ifdef QUOTABAR_SPARKLE
-@interface QuotaBar () <SPUUpdaterDelegate>
-@end
-#endif
 
 static BOOL validState(NSDictionary* state, BOOL form) {
     if (![state isKindOfClass:NSDictionary.class]) return NO;
@@ -54,7 +48,6 @@ static BOOL validState(NSDictionary* state, BOOL form) {
     NSImage* _icon;
 #ifdef QUOTABAR_SPARKLE
     SPUStandardUpdaterController* _updater;
-    QBUpdateFeed* _feed;
 #endif
 }
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
@@ -64,7 +57,7 @@ static BOOL validState(NSDictionary* state, BOOL form) {
     _launchedBundle=NSBundle.mainBundle.bundleURL.fileReferenceURL;
     _queued=[NSMutableArray new];
 #ifdef QUOTABAR_SPARKLE
-    _updater=[[SPUStandardUpdaterController alloc] initWithStartingUpdater:YES updaterDelegate:self userDriverDelegate:nil];
+    _updater=[[SPUStandardUpdaterController alloc] initWithStartingUpdater:YES updaterDelegate:nil userDriverDelegate:nil];
 #endif
     __weak QuotaBar* weakSelf=self;
     _preferences.command=^(NSString* command) {
@@ -81,9 +74,6 @@ static BOOL validState(NSDictionary* state, BOOL form) {
     [self run:@"status"];
     _timer = [NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(NSTimer* t) { [self run:@"status"]; }];
 }
-#ifdef QUOTABAR_SPARKLE
-- (NSString*)feedURLStringForUpdater:(SPUUpdater*)updater {return _feed.address;}
-#endif
 - (void)run:(NSString*)command {
     if (_stopping) return;
     if ([command isEqual:@"uninstall"]) {
@@ -100,15 +90,8 @@ static BOOL validState(NSDictionary* state, BOOL form) {
     }
 #ifdef QUOTABAR_SPARKLE
     if ([command isEqual:@"updates"]) {
-        if(_updater.updater.sessionInProgress){[_updater checkForUpdates:nil];return;}
-        try {
-            auto proxy=proxysettings::curlUrl(proxysettings::load());
-            _feed=[[QBUpdateFeed alloc] initWithProxy:[NSString stringWithUTF8String:proxy.c_str()]];
-            if(_feed){[_updater checkForUpdates:nil];return;}
-        } catch(...) {}
-        NSAlert* alert=[NSAlert new];
-        alert.messageText=_ru?@"Не удалось начать обновление. Проверьте настройки прокси.":@"Could not start the update. Check your proxy settings.";
-        [alert runModal];return;
+        [_updater checkForUpdates:nil];
+        return;
     }
 #endif
     if (_task) { if(![command isEqual:@"status"]) [_queued addObject:command]; return; }

@@ -31,6 +31,7 @@ inline Label label(const quota::Snapshot& data, Style style, std::time_t now, bo
     auto format = [&](quota::Window w, Format f) {
         auto pct = std::to_wstring(w.remaining) + L"%";
         if (f == Format::Percent) return pct;
+        if (!w.reset) return f == Format::Time ? L"—" : pct;
         auto time = f == Format::Date ? resetDate(w.reset) : quota::countdown(w.reset - now, ru);
         if (f == Format::Time) return time;
         return both ? pct + L" (" + time + L")" : pct + L" | " + time;

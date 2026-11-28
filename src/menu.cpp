@@ -12,8 +12,10 @@ int show(HWND owner, const State& s) {
     };
     std::wstring label;
     if (s.demo) label = L"DEMO";
+    else if(s.commandMode && s.limits.email.empty() && !s.privacy) label=tr(L"Источник: команда",L"Source: command");
     else {
-        const auto email = identity::menuAccount(account::activeProvider().name,s.signedIn,s.privacy,s.russian,s.limits.nickname,s.limits.email);
+        const auto email = s.commandMode ? (s.privacy ? "user@example.com" : s.limits.email) :
+            identity::menuAccount(account::activeProvider().name,s.signedIn,s.privacy,s.russian,s.limits.email);
         int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, email.c_str(), -1, nullptr, 0);
         if (n) {
             label.resize(n);
@@ -26,8 +28,8 @@ int show(HWND owner, const State& s) {
     add(Label, s.trayLabel, MF_GRAYED);
     add(Status, s.status, MF_GRAYED);
     AppendMenuW(root, MF_SEPARATOR, 0, nullptr);
-    add(Refresh, tr(L"Обновить сейчас", L"Refresh now"), s.busy || (!s.signedIn && !s.demo) ? MF_GRAYED : 0);
-    if (s.signedIn) {
+    add(Refresh, tr(L"Обновить сейчас", L"Refresh now"), s.busy || (!s.signedIn && !s.demo && !s.commandMode) ? MF_GRAYED : 0);
+    if (s.signedIn || s.commandMode) {
     AppendMenuW(root, MF_SEPARATOR, 0, nullptr);
     std::string_view heading=account::activeProvider().menuHeading;
     add(0,std::wstring(heading.begin(),heading.end()),MF_GRAYED);
@@ -51,7 +53,7 @@ int show(HWND owner, const State& s) {
         item.dwTypeData = title.data(); item.hSubMenu = resets; item.dwItemData = ResetList;
         InsertMenuItemW(root, GetMenuItemCount(root), TRUE, &item);
     }
-    add(Usage, tr(L"Открыть Usage", L"Open Usage"));
+    if(!s.commandMode) add(Usage, tr(L"Открыть Usage", L"Open Usage"));
     }
     AppendMenuW(root, MF_SEPARATOR, 0, nullptr);
     add(Settings, tr(L"Настройки…", L"Settings…"));

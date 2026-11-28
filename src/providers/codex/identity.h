@@ -14,18 +14,7 @@ inline std::string email(const json::Value& claims) {
 }
 
 // Display only. Authentication decisions never depend on locally decoded claims.
-inline std::string alias(const json::Value& claims) {
-    for(auto key:{"preferred_username","nickname"}) {
-        const auto& field=claims.get(key);
-        if(!field.is<std::string>()) continue;
-        const auto& s=field.get<std::string>();
-        if(s.empty() || s.size()>80 || s.find('@')!=s.npos) continue;
-        bool valid=true; for(unsigned char c:s) if(c<32 || c==127) valid=false;
-        if(valid) return s;
-    }
-    return {};
-}
-inline std::string tokenField(const std::string& jwt, bool wantAlias) {
+inline std::string tokenEmail(const std::string& jwt) {
     auto first = jwt.find('.');
     if (first == jwt.npos) return {};
     auto end = jwt.find('.', first + 1);
@@ -43,11 +32,9 @@ inline std::string tokenField(const std::string& jwt, bool wantAlias) {
     }
     try {
         auto claims = json::parse(payload);
-        auto get=wantAlias ? alias : email;
-        auto result = get(claims);
+        auto result = email(claims);
         const auto& profile = claims.get("https://api.openai.com/profile");
-        return result.empty() && profile.is<picojson::object>() ? get(profile) : result;
+        return result.empty() && profile.is<picojson::object>() ? email(profile) : result;
     } catch (const std::exception&) { return {}; }
 }
-inline std::string tokenEmail(const std::string& jwt) { return tokenField(jwt,false); }
 }

@@ -17,8 +17,8 @@ struct Snapshot {
     std::optional<int> resetCredits;
     std::optional<std::vector<std::optional<std::time_t>>> resetExpiries;
     std::string email;
-    std::string nickname;
     bool resetDetailsFailed=false;
+    std::optional<std::time_t> observedAt;
 };
 
 std::wstring countdown(std::time_t seconds, bool russian);

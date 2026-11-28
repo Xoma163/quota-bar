@@ -59,6 +59,8 @@ try {
             $timer.Stop()
             Write-Host ("[$Arch] logout_test.exe compile/link ${status}: {0:F2} seconds" -f $timer.Elapsed.TotalSeconds)
         }
+        & $Zig c++ @flags src/usage_command.cpp src/usage_command_process.cpp tests/usage_command_test.cpp -ladvapi32 -o "$out/usage_command_test.exe"
+        if ($LASTEXITCODE -ne 0) { throw 'Usage command test build failed.' }
     }
     if ($Test) {
         $hostArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
@@ -69,6 +71,8 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
             & "./$out/logout_test.exe"
             if ($LASTEXITCODE -ne 0) { throw 'Logout tests failed.' }
+            & "./$out/usage_command_test.exe"
+            if ($LASTEXITCODE -ne 0) { throw 'Usage command tests failed.' }
         } else { Write-Host "Cross-compiled tests; run $out/quota_test.exe on Windows $Arch." }
     }
 } finally {

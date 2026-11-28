@@ -1,14 +1,15 @@
 {
   "title": ["QuotaBar — Settings", "QuotaBar — Настройки"],
   "tabs": [
-    {"id":"general", "label":["General","Общие"], "groups":["INDICATOR","BEHAVIOR","NETWORK"]},
-    {"id":"openai-codex", "label":["OpenAI Codex","OpenAI Codex"], "groups":["ACCOUNT","QUOTA","NOTIFICATIONS"]},
+    {"id":"general", "label":["General","Общие"], "groups":["INDICATOR","BEHAVIOR"]},
+    {"id":"openai-codex", "label":["OpenAI Codex","OpenAI Codex"], "groups":["ACCOUNT","QUOTA","NOTIFICATIONS","COMMAND_SOURCE"]},
     {"id":"about", "label":["About","О программе"], "groups":["ABOUT","DANGER_ZONE"]}
   ],
   "sections": [
-    {"id":"NETWORK","label":["Network","Сеть"],"rows":[
-      [{"id":"PROXY_URL","type":"secret","label":["Proxy (HTTP or SOCKS5)","Прокси (HTTP или SOCKS5)"]}],
-      [{"id":"PROXY_TEST","type":"button","label":["Test connection","Проверить соединение"]},{"id":"PROXY_SAVE","type":"button","label":["Save","Сохранить"]}]
+    {"id":"COMMAND_SOURCE","label":["Usage source","Источник данных"],"rows":[
+      [{"id":"COMMAND_MODE","type":"toggle","label":["Use a command instead of API requests","Использовать команду вместо запросов к API"]}],
+      [{"id":"COMMAND_TEXT","type":"edit","label":["Trusted shell command (UTF-8 JSON output)","Доверенная shell-команда (вывод JSON в UTF-8)"]}],
+      [{"id":"COMMAND_SAVE","type":"button","label":["Save command","Сохранить команду"]}]
     ]},
     {"id":"INDICATOR", "label":["Indicator","Индикатор"], "rows":[
       [{"id":"THEME", "type":"choice", "label":["Settings theme","Тема настроек"], "options":[["system","System default","Как в системе"],["dark","Dark","Тёмная"],["light","Light","Светлая"]]}],

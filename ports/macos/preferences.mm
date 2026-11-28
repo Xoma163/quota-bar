@@ -1,5 +1,7 @@
 #import "preferences.h"
-#include "../../src/global_proxy.h"
+#include "../../src/usage_command.h"
+#include <cmath>
+#include <stdexcept>
 
 @interface QBFlippedView : NSView
 @end
@@ -7,22 +9,21 @@
 - (BOOL)isFlipped { return YES; }
 @end
 
-@interface QBPreferences () <NSWindowDelegate, NSTextFieldDelegate>
+@interface QBPreferences () <NSWindowDelegate>
 @end
 
 @implementation QBPreferences {
     NSWindow* _window;
     NSArray* _fields;
     NSTabView* _tabs;
-    NSTextField* _proxy;
-    id _proxyKeyMonitor;
+    NSTextView* _commandText;
+    NSButton* _commandMode;
+    id _commandKeyMonitor;
     BOOL _busy, _ru;
-    BOOL _proxyEdited;
-    NSUInteger _proxyTestGeneration;
 }
 - (NSWindow*)window { return _window; }
 - (void)dealloc {
-    if(_proxyKeyMonitor) [NSEvent removeMonitor:_proxyKeyMonitor];
+    if(_commandKeyMonitor) [NSEvent removeMonitor:_commandKeyMonitor];
 }
 - (void)show {
     if (!_window) {
@@ -30,16 +31,18 @@
             styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
         _window.releasedWhenClosed=NO; _window.title=@"QuotaBar"; [_window center]; _window.delegate=self;
         __weak QBPreferences* weakSelf=self;
-        _proxyKeyMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent*(NSEvent* event) {
+        _commandKeyMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent*(NSEvent* event) {
             QBPreferences* prefs=weakSelf;
             if(!prefs || (event.window && event.window!=prefs->_window) || !prefs->_window.isKeyWindow) return event;
-            NSText* editor=prefs->_proxy.currentEditor;
-            if(!editor || prefs->_window.firstResponder!=editor || !prefs->_proxy.enabled) return event;
+            NSTextView* editor=prefs->_commandText;
+            if(!editor || prefs->_window.firstResponder!=editor) return event;
             auto modifiers=event.modifierFlags & (NSEventModifierFlagDeviceIndependentFlagsMask & ~NSEventModifierFlagCapsLock);
             if(modifiers!=NSEventModifierFlagCommand && modifiers!=NSEventModifierFlagControl) return event;
             NSString* key=event.charactersIgnoringModifiers.lowercaseString;
             if([key isEqualToString:@"a"] || event.keyCode==0x00) [editor selectAll:nil];
-            else if([key isEqualToString:@"v"] || event.keyCode==0x09) [editor paste:nil];
+            else if([key isEqualToString:@"c"] || event.keyCode==0x08) [editor copy:nil];
+            else if(editor.editable && ([key isEqualToString:@"v"] || event.keyCode==0x09)) [editor paste:nil];
+            else if(editor.editable && ([key isEqualToString:@"x"] || event.keyCode==0x07)) [editor cut:nil];
             else return event;
             return nil;
         }];
@@ -47,56 +50,38 @@
     [NSApp activateIgnoringOtherApps:YES]; [_window makeKeyAndOrderFront:nil];
 }
 - (void)windowWillClose:(NSNotification*)note {
-    ++_proxyTestGeneration;
     [_window endEditingFor:nil];
-    _proxyEdited=NO;
-    _proxy=nil; _tabs=nil; _fields=nil;
+    _commandText=nil; _commandMode=nil; _tabs=nil; _fields=nil;
     _window.contentView=[NSView new];
 }
-- (void)controlTextDidChange:(NSNotification*)note {
-    if(note.object==_proxy) _proxyEdited=YES;
+- (void)saveCommand:(NSButton*)sender {
+    if(_busy || !sender.enabled) return;
+    BOOL mode=sender==_commandMode;
+    BOOL enabled=sender.state==NSControlStateValueOn;
+    BOOL previous=!enabled;
+    try {
+        auto config=usagecmd::load();
+        previous=config.enabled;
+        if(mode) config.enabled=enabled;
+        else {
+            NSString* draft=_commandText.string ?: @"";
+            const char* utf8=draft.UTF8String;
+            if(!utf8) throw std::runtime_error("invalid command encoding");
+            config.text.assign(utf8,[draft lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
+        }
+        usagecmd::save(config);
+        _commandMode.state=config.enabled ? NSControlStateValueOn : NSControlStateValueOff;
+    } catch(...) {
+        if(mode) sender.state=previous ? NSControlStateValueOn : NSControlStateValueOff;
+        NSAlert* alert=[NSAlert new];
+        alert.messageText=_ru ? @"Не удалось сохранить настройки команды." : @"Could not save command settings.";
+        [alert beginSheetModalForWindow:_window completionHandler:nil];
+        return;
+    }
+    if(self.command) self.command(@"refresh");
 }
 - (void)action:(NSControl*)sender {
-    if(_busy || !sender.enabled || sender==_proxy) return;
-    if([sender.identifier isEqual:@"PROXY_TEST"]) {
-        NSString* draft=[(_proxy.currentEditor.string ?: _proxy.stringValue) copy];
-        NSUInteger generation=++_proxyTestGeneration;
-        __weak QBPreferences* weakSelf=self;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-            int status=0;
-            try {
-                status=proxysettings::probeStatus(std::string(draft.UTF8String,[draft lengthOfBytesUsingEncoding:NSUTF8StringEncoding]));
-            } catch(...) {}
-            dispatch_async(dispatch_get_main_queue(), ^{
-                QBPreferences* prefs=weakSelf;
-                if(!prefs || prefs->_proxyTestGeneration!=generation || !prefs->_window.visible) return;
-                NSAlert* alert=[NSAlert new];
-                alert.messageText=[NSString stringWithUTF8String:proxysettings::probeMessage(status,prefs->_ru).c_str()];
-                [alert beginSheetModalForWindow:prefs->_window completionHandler:nil];
-            });
-        });
-        return;
-    }
-    if([sender.identifier isEqual:@"PROXY_SAVE"]) {
-        if(!_proxyEdited) return;
-        NSString* draft=_proxy.currentEditor.string ?: _proxy.stringValue;
-        if(!draft.length) {
-            NSAlert* alert=[NSAlert new];
-            alert.messageText=_ru ? @"Удалить сохранённый прокси?" : @"Clear the saved proxy?";
-            [alert addButtonWithTitle:_ru ? @"Отмена" : @"Cancel"];
-            [alert addButtonWithTitle:_ru ? @"Удалить" : @"Clear"];
-            if([alert runModal]!=NSAlertSecondButtonReturn || _busy) return;
-        }
-        try {
-            proxysettings::save(std::string(draft.UTF8String,[draft lengthOfBytesUsingEncoding:NSUTF8StringEncoding]));
-            _proxyEdited=NO;
-        } catch(...) {
-            NSAlert* alert=[NSAlert new];
-            alert.messageText=_ru ? @"Не удалось сохранить настройки прокси." : @"Could not save proxy settings.";
-            [alert runModal]; return;
-        }
-        return;
-    }
+    if(_busy || !sender.enabled) return;
     for(NSDictionary* f in _fields) {
         NSString* key=f[@"id"];
         if(![key isEqual:sender.identifier]) continue;
@@ -113,15 +98,16 @@
     _busy=[model[@"busy"] boolValue]; _ru=[model[@"russian"] boolValue];
     if(!fields || !_window) return;
     if([_fields isEqual:fields]) return;
-    NSText* editor=_proxy.currentEditor;
-    NSString* proxyDraft=[(editor.string ?: _proxy.stringValue) copy];
-    if(!proxyDraft) {
-        try {
-            auto saved=proxysettings::load();
-            proxyDraft=[[NSString alloc] initWithBytes:saved.data() length:saved.size() encoding:NSUTF8StringEncoding];
-        } catch(...) {}
-    }
-    NSRange selection=editor ? editor.selectedRange : NSMakeRange(NSNotFound,0);
+    NSString* commandDraft=[_commandText.string copy];
+    BOOL commandEnabled=_commandMode.state==NSControlStateValueOn;
+    try {
+        auto config=usagecmd::load();
+        commandEnabled=config.enabled;
+        if(!commandDraft)
+            commandDraft=[[NSString alloc] initWithBytes:config.text.data() length:config.text.size() encoding:NSUTF8StringEncoding];
+    } catch(...) {}
+    NSRange selection=_commandText && _window.firstResponder==_commandText ? _commandText.selectedRange : NSMakeRange(NSNotFound,0);
+    _commandText=nil; _commandMode=nil;
     _fields=fields; _window.title=model[@"title"];
     NSString* selected=_tabs.selectedTabViewItem.identifier;
     _tabs=[[NSTabView alloc] initWithFrame:NSMakeRect(0,0,480,360)];
@@ -150,33 +136,49 @@
                 if([opt[@"command"] isEqual:f[@"value"]]) [box selectItem:box.lastItem];
             }
             c=box;
-        } else if([key isEqual:@"PROXY_URL"] && [k isEqual:@"secret"]) {
+        } else if([key isEqual:@"COMMAND_TEXT"] && [k isEqual:@"edit"]) {
             auto label=[NSTextField labelWithString:caption]; label.frame=NSMakeRect(12,y,428,21); [page addSubview:label];
-            _proxy=[[NSTextField alloc] initWithFrame:NSMakeRect(12,y+22,428,60)];
-            NSTextFieldCell* cell=(NSTextFieldCell*)_proxy.cell;
-            cell.usesSingleLineMode=NO; cell.scrollable=NO; cell.wraps=YES;
-            cell.lineBreakMode=NSLineBreakByCharWrapping;
-            y+=62;
-            _proxy.placeholderString=_ru ? @"Новый URL прокси" : @"New proxy URL";
-            _proxy.stringValue=proxyDraft ?: @""; _proxy.delegate=self; c=_proxy;
+            auto scroll=[NSTextView scrollableTextView];
+            _commandText=(NSTextView*)scroll.documentView;
+            _commandText.richText=NO;
+            _commandText.automaticQuoteSubstitutionEnabled=NO;
+            _commandText.automaticDashSubstitutionEnabled=NO;
+            _commandText.automaticTextReplacementEnabled=NO;
+            _commandText.automaticSpellingCorrectionEnabled=NO;
+            _commandText.smartInsertDeleteEnabled=NO;
+            _commandText.font=[NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+            _commandText.textContainerInset=NSMakeSize(3,3);
+            _commandText.editable=[f[@"enabled"] boolValue];
+            _commandText.string=commandDraft ?: @"";
+            [_commandText setAccessibilityLabel:caption];
+            CGFloat textHeight=6*std::ceil([_commandText.layoutManager defaultLineHeightForFont:_commandText.font])+8;
+            scroll.borderType=NSBezelBorder;
+            scroll.frame=NSMakeRect(12,y+22,428,textHeight);
+            [page addSubview:scroll];
+            y+=textHeight+2;
+            continue;
         } else if([k isEqual:@"value"]) {
             auto text=[NSTextField labelWithString:caption]; text.frame=NSMakeRect(12,y,428,23);
             text.lineBreakMode=NSLineBreakByTruncatingTail; text.toolTip=caption; [page addSubview:text]; continue;
         } else if([k isEqual:@"toggle"]) {
             auto b=[NSButton checkboxWithTitle:caption target:self action:@selector(action:)]; b.frame=NSMakeRect(12,y,428,24);
-            b.state=[f[@"value"] isEqual:@"1"] ? NSControlStateValueOn : NSControlStateValueOff; c=b;
+            BOOL on=[f[@"value"] isEqual:@"1"];
+            if([key isEqual:@"COMMAND_MODE"]) { _commandMode=b; on=commandEnabled; }
+            b.state=on ? NSControlStateValueOn : NSControlStateValueOff; c=b;
         } else {
             auto b=[NSButton buttonWithTitle:caption target:self action:@selector(action:)];
             if([key isEqual:@"UNINSTALL"]) b.bezelColor=NSColor.systemRedColor;
             b.frame=NSMakeRect(10+column++*216,y,213,25); c=b;
         }
-        c.target=self; c.action=@selector(action:); c.identifier=key; c.enabled=[f[@"enabled"] boolValue]; [page addSubview:c];
+        c.target=self;
+        c.action=(c==_commandMode || [key isEqual:@"COMMAND_SAVE"]) ? @selector(saveCommand:) : @selector(action:);
+        c.identifier=key; c.enabled=[f[@"enabled"] boolValue]; [page addSubview:c];
     }
     height=MAX(height,y+38);
     }
     if(selected) [_tabs selectTabViewItemWithIdentifier:selected];
     [_window setContentSize:NSMakeSize(480,height+48)]; _tabs.frame=_window.contentView.bounds; _window.contentView=_tabs;
-    if(selection.location!=NSNotFound && _proxy.enabled && [_window makeFirstResponder:_proxy])
-        _proxy.currentEditor.selectedRange=selection;
+    if(selection.location!=NSNotFound && _commandText && [_window makeFirstResponder:_commandText])
+        _commandText.selectedRange=selection;
 }
 @end

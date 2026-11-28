@@ -39,6 +39,7 @@ private:
     std::future<bool> installing_;
     quota::Snapshot data_;
     bool interactiveRead_ = false, loginRead_ = false, loginCompleted_ = false;
+    bool commandMode_ = false, refreshQueued_ = false;
     std::future<quota::Snapshot> pending_;
     std::future<account::SignOutResult> signingOut_;
     std::atomic_bool quitting_{false};

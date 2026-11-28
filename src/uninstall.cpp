@@ -1,5 +1,5 @@
 #include "uninstall.h"
-#include "global_proxy.h"
+#include "usage_command.h"
 #include "account.h"
 #include "vault.h"
 #include <wincrypt.h>
@@ -52,7 +52,7 @@ bool remove(HWND owner,bool ru) {
     bool needLogout=true;
     try { needLogout=account::signedIn(); } catch (...) { /* Absence is not confirmed. */ }
     bool revoked=!needLogout || logout(exe);
-    try { vault::clear(); proxysettings::save({}); } catch(...) { return false; }
+    try { vault::clear(); usagecmd::clear(); } catch(...) { return false; }
     // Use a fresh process for the final unlink: Windows locks a running image.
     // Pass paths as UTF-16 data, never interpolate filenames into shell syntax.
     auto path=encoded(exe); if(path.empty()) return false;

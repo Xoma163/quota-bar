@@ -1,10 +1,7 @@
 #include "http.h"
-#include "global_proxy.h"
 #include <curl/curl.h>
 #include <memory>
 #include <stdexcept>
-#include <cstdio>
-#include "release.h"
 
 namespace http {
 namespace {
@@ -28,8 +25,6 @@ Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& h
         if (curl_easy_setopt(h, option, value) != CURLE_OK) throw std::runtime_error("Network error");
     };
     auto destination = ascii(host);
-    auto proxy=proxysettings::curlUrl(proxysettings::load());
-    if(!proxy.empty()) { set(CURLOPT_PROXY,proxy.c_str());set(CURLOPT_NOPROXY,""); }
     const auto url = "https://" + destination + ascii(path);
     auto header = ascii(headers);
     while (!header.empty() && (header.back() == '\r' || header.back() == '\n')) header.pop_back();
@@ -60,20 +55,3 @@ Response send(const wchar_t* host, const wchar_t* path, const std::wstring& head
     return perform(host, path, headers, body);
 }
 }
-
-#ifndef __APPLE__
-bool http::downloadUpdateAsset(const std::string& build,const std::string& name) {
-    if(release::number("build-"+build)<=0 || (name!="SHA256SUMS.txt" && name!="SHA256SUMS.sig" &&
-        name!="QuotaBar-linux-x64.tar.gz" && name!="QuotaBar-linux-arm64.tar.gz")) return false;
-    auto proxy=proxysettings::curlUrl(proxysettings::load());
-    if(proxy.empty()) return false; // Invoked only for a configured proxy; never retry directly.
-    auto url="https://github.com/Xoma163/quota-bar/releases/download/build-"+build+"/"+name;
-    std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> h(curl_easy_init(),curl_easy_cleanup);
-    if(!h) return false;
-    auto set=[&](CURLoption k,auto v){return curl_easy_setopt(h.get(),k,v)==CURLE_OK;};
-    return set(CURLOPT_PROXY,proxy.c_str()) && set(CURLOPT_NOPROXY,"") && set(CURLOPT_URL,url.c_str()) &&
-        set(CURLOPT_PROTOCOLS_STR,"https") && set(CURLOPT_REDIR_PROTOCOLS_STR,"https") && set(CURLOPT_FOLLOWLOCATION,1L) &&
-        set(CURLOPT_FAILONERROR,1L) && set(CURLOPT_TIMEOUT,5L) && set(CURLOPT_MAXFILESIZE_LARGE,curl_off_t(128*1024*1024)) &&
-        curl_easy_perform(h.get())==CURLE_OK;
-}
-#endif
