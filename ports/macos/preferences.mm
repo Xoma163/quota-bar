@@ -54,25 +54,24 @@
     _commandText=nil; _commandMode=nil; _tabs=nil; _fields=nil;
     _window.contentView=[NSView new];
 }
+- (void)toggleCommand:(NSButton*)sender {
+    if(!_busy && sender.enabled) _commandText.editable=sender.state==NSControlStateValueOn;
+}
 - (void)saveCommand:(NSButton*)sender {
     if(_busy || !sender.enabled) return;
-    BOOL mode=sender==_commandMode;
-    BOOL enabled=sender.state==NSControlStateValueOn;
-    BOOL previous=!enabled;
+    BOOL enabled=_commandMode.state==NSControlStateValueOn;
+    NSString* draft=_commandText.string ?: @"";
+    if(enabled && ![draft stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) {
+        NSAlert* alert=[NSAlert new];
+        alert.messageText=_ru ? @"Введите команду перед сохранением." : @"Enter a command before saving.";
+        [alert beginSheetModalForWindow:_window completionHandler:nil];
+        return;
+    }
     try {
-        auto config=usagecmd::load();
-        previous=config.enabled;
-        if(mode) config.enabled=enabled;
-        else {
-            NSString* draft=_commandText.string ?: @"";
-            const char* utf8=draft.UTF8String;
-            if(!utf8) throw std::runtime_error("invalid command encoding");
-            config.text.assign(utf8,[draft lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
-        }
-        usagecmd::save(config);
-        _commandMode.state=config.enabled ? NSControlStateValueOn : NSControlStateValueOff;
+        const char* utf8=draft.UTF8String;
+        if(!utf8) throw std::runtime_error("invalid command encoding");
+        usagecmd::save({bool(enabled),std::string(utf8,[draft lengthOfBytesUsingEncoding:NSUTF8StringEncoding])});
     } catch(...) {
-        if(mode) sender.state=previous ? NSControlStateValueOn : NSControlStateValueOff;
         NSAlert* alert=[NSAlert new];
         alert.messageText=_ru ? @"Не удалось сохранить настройки команды." : @"Could not save command settings.";
         [alert beginSheetModalForWindow:_window completionHandler:nil];
@@ -100,11 +99,10 @@
     if([_fields isEqual:fields]) return;
     NSString* commandDraft=[_commandText.string copy];
     BOOL commandEnabled=_commandMode.state==NSControlStateValueOn;
-    try {
+    if(!commandDraft) try {
         auto config=usagecmd::load();
         commandEnabled=config.enabled;
-        if(!commandDraft)
-            commandDraft=[[NSString alloc] initWithBytes:config.text.data() length:config.text.size() encoding:NSUTF8StringEncoding];
+        commandDraft=[[NSString alloc] initWithBytes:config.text.data() length:config.text.size() encoding:NSUTF8StringEncoding];
     } catch(...) {}
     NSRange selection=_commandText && _window.firstResponder==_commandText ? _commandText.selectedRange : NSMakeRange(NSNotFound,0);
     _commandText=nil; _commandMode=nil;
@@ -148,7 +146,7 @@
             _commandText.smartInsertDeleteEnabled=NO;
             _commandText.font=[NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
             _commandText.textContainerInset=NSMakeSize(3,3);
-            _commandText.editable=[f[@"enabled"] boolValue];
+            _commandText.editable=commandEnabled && [f[@"enabled"] boolValue];
             _commandText.string=commandDraft ?: @"";
             [_commandText setAccessibilityLabel:caption];
             CGFloat textHeight=6*std::ceil([_commandText.layoutManager defaultLineHeightForFont:_commandText.font])+8;
@@ -171,7 +169,7 @@
             b.frame=NSMakeRect(10+column++*216,y,213,25); c=b;
         }
         c.target=self;
-        c.action=(c==_commandMode || [key isEqual:@"COMMAND_SAVE"]) ? @selector(saveCommand:) : @selector(action:);
+        c.action=c==_commandMode ? @selector(toggleCommand:) : [key isEqual:@"COMMAND_SAVE"] ? @selector(saveCommand:) : @selector(action:);
         c.identifier=key; c.enabled=[f[@"enabled"] boolValue]; [page addSubview:c];
     }
     height=MAX(height,y+38);

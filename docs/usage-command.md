@@ -1,14 +1,14 @@
 # Read Codex limits from a local command
 
-English · [Русский](usage-command.ru.md) · [Back to FAQ](../README.md#faq)
+English · [Русский](usage-command.ru.md) · [Back to README](../README.md)
 
 Command mode replaces QuotaBar’s direct OpenAI usage requests. QuotaBar does not require its own OpenAI sign-in in this mode; the command manages its own data source and authentication.
 
 ## Setup
 
 1. Open **Settings → OpenAI Codex → Usage source**, at the bottom of the tab.
-2. Enter a trusted command and click **Save command**. Use `cmd.exe` syntax on Windows and `/bin/sh` syntax on macOS and Linux. Prefer absolute paths to scripts or executables.
-3. Enable **Use a command instead of API requests**. QuotaBar runs it in the background without a terminal, on each scheduled or manual refresh.
+2. Check **Use a command instead of API requests** to unlock the editor. Enter a trusted command. Use `cmd.exe` syntax on Windows and `/bin/sh` syntax on macOS and Linux. Prefer absolute paths to scripts or executables.
+3. Click **Save command** to activate the mode. QuotaBar runs the saved command in the background without a terminal, on each scheduled or manual refresh. To switch back to the API, uncheck the box and save again.
 
 Run only commands you trust. They run with your user permissions and can access your files. Do not put passwords or tokens in the saved command or its output.
 

@@ -6,7 +6,7 @@
 
 namespace {
 struct Window {
-    GtkWidget *window{}, *body{};
+    GtkWidget *window{}, *body{}, *commandEditor{};
     std::string executable = std::filesystem::read_symlink("/proc/self/exe").string();
     bool busy{}, russian{};
     bool modelBusy{}, commandEnabled{};
@@ -19,22 +19,19 @@ const std::string& string(const V& o,const char* k) { return o.get(k).get<std::s
 void invoke(Window*,const char*);
 void notice(Window*,const std::string&);
 
-void saveCommand(Window* ui, GtkToggleButton* mode) {
+void saveCommand(Window* ui) {
     if(!ui->window || ui->busy || ui->modelBusy) return;
-    if(mode && bool(gtk_toggle_button_get_active(mode))==ui->commandEnabled) return;
+    GtkTextIter start,end;
+    gtk_text_buffer_get_bounds(ui->commandDraft,&start,&end);
+    g_autofree gchar* text=gtk_text_buffer_get_text(ui->commandDraft,&start,&end,FALSE);
+    usagecmd::Config config{ui->commandEnabled,text};
+    if(config.enabled && config.text.find_first_not_of(" \t\r\n")==std::string::npos) {
+        notice(ui,ui->russian?"Введите команду перед сохранением.":"Enter a command before saving.");
+        return;
+    }
     try {
-        auto config=usagecmd::load();
-        if(mode) config.enabled=gtk_toggle_button_get_active(mode);
-        else {
-            GtkTextIter start,end;
-            gtk_text_buffer_get_bounds(ui->commandDraft,&start,&end);
-            g_autofree gchar* text=gtk_text_buffer_get_text(ui->commandDraft,&start,&end,FALSE);
-            config.text=text;
-        }
         usagecmd::save(config);
-        ui->commandEnabled=config.enabled;
     } catch(...) {
-        if(mode) gtk_toggle_button_set_active(mode,ui->commandEnabled);
         notice(ui,ui->russian?"Не удалось сохранить настройки команды.":"Could not save command settings.");
         return;
     }
@@ -49,7 +46,6 @@ void click(GtkWidget* widget, gpointer data) {
 void render(Window* ui,const V& model) {
     ui->russian=model.get("russian").get<bool>();
     ui->modelBusy=model.get("busy")==V(true);
-    try { ui->commandEnabled=usagecmd::load().enabled; } catch(...) {}
     auto settings=gtk_settings_get_default();
     auto theme=string(model,"THEME");
     if(theme=="system") {
@@ -58,6 +54,7 @@ void render(Window* ui,const V& model) {
     } else g_object_set(settings,"gtk-theme-name","Adwaita","gtk-application-prefer-dark-theme",theme=="dark",nullptr);
     gtk_window_set_title(GTK_WINDOW(ui->window),string(model,"title").c_str());
     int selected=ui->body ? gtk_notebook_get_current_page(GTK_NOTEBOOK(ui->body)) : 0;
+    ui->commandEditor=nullptr;
     if(ui->body) gtk_widget_destroy(ui->body);
     ui->body=gtk_notebook_new();
     gtk_container_set_border_width(GTK_CONTAINER(ui->body),8);
@@ -105,18 +102,21 @@ void render(Window* ui,const V& model) {
             auto layout=gtk_widget_create_pango_layout(view,"M\nM\nM\nM\nM\nM"); int height;
             pango_layout_get_pixel_size(layout,nullptr,&height); g_object_unref(layout);
             gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(item),height);
-            gtk_widget_set_sensitive(item,enabled);
+            ui->commandEditor=item;
+            gtk_widget_set_sensitive(item,enabled && ui->commandEnabled);
             continue;
         } else if(id=="COMMAND_MODE") {
             item=gtk_check_button_new_with_label(caption);
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(item),ui->commandEnabled);
             g_signal_connect(item,"toggled",G_CALLBACK(+[](GtkToggleButton* mode,gpointer data){
-                saveCommand(static_cast<Window*>(data),mode);
+                auto ui=static_cast<Window*>(data);
+                ui->commandEnabled=gtk_toggle_button_get_active(mode);
+                if(ui->commandEditor) gtk_widget_set_sensitive(ui->commandEditor,ui->commandEnabled && !ui->busy && !ui->modelBusy);
             }),ui);
         } else if(id=="COMMAND_SAVE") {
             item=gtk_button_new_with_label(caption);
             g_signal_connect(item,"clicked",G_CALLBACK(+[](GtkButton*,gpointer data){
-                saveCommand(static_cast<Window*>(data),nullptr);
+                saveCommand(static_cast<Window*>(data));
             }),ui);
         } else if(kind=="value") {
             item=gtk_label_new(caption); gtk_label_set_xalign(GTK_LABEL(item),0); gtk_label_set_ellipsize(GTK_LABEL(item),PANGO_ELLIPSIZE_END);

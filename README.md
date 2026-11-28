@@ -13,7 +13,7 @@ QuotaBar shows your weekly and five-hour OpenAI Codex limits without opening a b
 - Set a low-quota threshold and choose recovery alerts separately for each limit.
 - Quota readings refresh at the interval you choose or when you refresh manually.
 - Check for updates, install them in supported builds, or uninstall from Settings.
-- Read limits directly from OpenAI or from a trusted local command.
+- Read limits directly from OpenAI or from a [trusted local command](docs/usage-command.md).
 
 **Download:**
 
@@ -22,12 +22,6 @@ QuotaBar shows your weekly and five-hour OpenAI Codex limits without opening a b
 <div style="display:flex;align-items:center;gap:5px;white-space:nowrap"><img src="docs/icons/linux.svg" width="16" height="16" alt="" style="display:inline-block;margin:0"> <span><strong>Linux</strong> — <a href="https://github.com/Xoma163/quota-bar/releases/latest/download/QuotaBar-linux-x64.tar.gz">x64</a> · <a href="https://github.com/Xoma163/quota-bar/releases/latest/download/QuotaBar-linux-arm64.tar.gz">ARM64</a></span></div>
 
 Run the portable `.exe` on Windows. See the [macOS first-launch guide](ports/macos/INSTALL.md) or the [GNOME and KDE installation guide](ports/linux/INSTALL.md) for other platforms.
-
-## FAQ
-
-**Can I get quota without connecting QuotaBar to the OpenAI API?** Yes. Enable a trusted local command under **OpenAI Codex → Usage source**. The [command guide](docs/usage-command.md) explains setup and the expected JSON.
-
-**Why is a limit or countdown missing?** QuotaBar shows only the windows and reset times reported by the source. Missing data does not mean zero quota.
 
 ## Menu and settings
 

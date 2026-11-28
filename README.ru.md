@@ -13,7 +13,7 @@ QuotaBar показывает недельный и пятичасовой ли�
 - Настраиваемый порог предупреждения и отдельные уведомления о восстановлении каждого лимита.
 - Данные о лимитах обновляются с заданным интервалом или вручную.
 - Проверка обновлений, установка в поддерживаемых сборках и удаление из настроек.
-- Чтение лимитов напрямую из OpenAI или через доверенную локальную команду.
+- Чтение лимитов напрямую из OpenAI или через [доверенную локальную команду](docs/usage-command.ru.md).
 
 **Скачать:**
 
@@ -22,12 +22,6 @@ QuotaBar показывает недельный и пятичасовой ли�
 <div style="display:flex;align-items:center;gap:5px;white-space:nowrap"><img src="docs/icons/linux.svg" width="16" height="16" alt="" style="display:inline-block;margin:0"> <span><strong>Linux</strong> — <a href="https://github.com/Xoma163/quota-bar/releases/latest/download/QuotaBar-linux-x64.tar.gz">x64</a> · <a href="https://github.com/Xoma163/quota-bar/releases/latest/download/QuotaBar-linux-arm64.tar.gz">ARM64</a></span></div>
 
 На Windows запустите портативный `.exe`. Для других систем см. [первый запуск на macOS](ports/macos/INSTALL.ru.md) или [установку в GNOME и KDE](ports/linux/INSTALL.ru.md).
-
-## FAQ
-
-**Можно ли читать лимиты без прямых запросов QuotaBar к OpenAI?** Да. Включите доверенную локальную команду в разделе **OpenAI Codex → Источник данных**. В [руководстве по команде](docs/usage-command.ru.md) описаны настройка и формат JSON.
-
-**Почему нет одного из лимитов или таймера?** QuotaBar показывает только те окна и даты сброса, которые сообщает источник. Нет данных — не то же самое, что остаток 0%.
 
 ## Меню и настройки
 

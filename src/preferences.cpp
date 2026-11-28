@@ -251,14 +251,14 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         cmd = toggleCommand(id);
         switch (LOWORD(wp)) {
         case IDC_COMMAND_MODE:
+            EnableWindow(GetDlgItem(w, IDC_COMMAND_TEXT), IsDlgButtonChecked(w, IDC_COMMAND_MODE) == BST_CHECKED);
+            return TRUE;
         case IDC_COMMAND_SAVE: {
             if (!self || self->demo_ || !self->commandLoaded_) return TRUE;
-            const bool mode = id == IDC_COMMAND_MODE;
             const bool checked = IsDlgButtonChecked(w, IDC_COMMAND_MODE) == BST_CHECKED;
             try {
-                auto config = usagecmd::load();
-                if (mode) config.enabled = checked;
-                else {
+                usagecmd::Config config{checked, {}};
+                {
                     HWND edit = GetDlgItem(w, IDC_COMMAND_TEXT);
                     const int length = GetWindowTextLengthW(edit);
                     std::wstring raw(length + 1, L'\0');
@@ -274,10 +274,14 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
                         config.text.erase(pos, 1);
                     }
                 }
+                if (checked && config.text.find_first_not_of(" \t\r\n") == std::string::npos) {
+                    MessageBoxW(w, dialogText(w, L"Введите команду перед сохранением.",
+                                              L"Enter a command before saving."), L"QuotaBar", MB_ICONWARNING);
+                    return TRUE;
+                }
                 usagecmd::save(config);
-                if (mode || config.enabled) cmd = menu::Refresh;
+                cmd = menu::Refresh;
             } catch (const std::exception&) {
-                if (mode) CheckDlgButton(w, IDC_COMMAND_MODE, checked ? BST_UNCHECKED : BST_CHECKED);
                 MessageBoxW(w, dialogText(w, L"Не удалось сохранить настройки команды.",
                                           L"Could not save command settings."), L"QuotaBar", MB_ICONWARNING);
             }
@@ -345,7 +349,8 @@ void Preferences::sync(const menu::State& s) {
     EnableWindow(ctl(IDC_LOGIN), !s.commandMode && !s.demo && !s.busy && (!s.signedIn || s.needsLogin));
     EnableWindow(ctl(IDC_LOGOUT), !s.commandMode && !s.demo && !s.busy && s.signedIn);
     EnableWindow(ctl(IDC_UPDATE), !s.checkingRelease);
-    EnableWindow(ctl(IDC_COMMAND_SAVE), s.demo || commandLoaded_);
+    EnableWindow(ctl(IDC_COMMAND_TEXT), IsDlgButtonChecked(window_, IDC_COMMAND_MODE) == BST_CHECKED);
+    EnableWindow(ctl(IDC_COMMAND_SAVE), !s.demo && commandLoaded_);
     EnableWindow(ctl(IDC_COMMAND_MODE), s.demo || commandLoaded_);
     EnableWindow(ctl(IDC_UNINSTALL), !s.demo && !s.busy && !s.checkingRelease);
     auto check=[&](int id,bool value) { CheckDlgButton(window_,id,value ? BST_CHECKED : BST_UNCHECKED); };
