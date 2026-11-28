@@ -107,6 +107,7 @@ void render(Window* ui,const V& model) {
             item=gtk_label_new(caption); gtk_label_set_xalign(GTK_LABEL(item),0); gtk_label_set_ellipsize(GTK_LABEL(item),PANGO_ELLIPSIZE_END);
         } else {
             item=kind=="toggle"?gtk_check_button_new_with_label(caption):gtk_button_new_with_label(caption);
+            if(id=="UNINSTALL") gtk_style_context_add_class(gtk_widget_get_style_context(item),GTK_STYLE_CLASS_DESTRUCTIVE_ACTION);
             if(kind=="toggle") gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(item),string(f,"value")=="1");
             if(id=="ROUTE_TEST") ui->test=item;
             g_object_set_data_full(G_OBJECT(item),"command",g_strdup(id=="ROUTE_TEST"?"route-test":id=="ROUTE_SAVE"?"route-save":string(f,"command").c_str()),g_free);
@@ -243,7 +244,7 @@ int linuxPreferences() {
         auto window=GTK_WIDGET(g_object_get_data(G_OBJECT(app),"preferences-window"));
         if(!window) {
             auto ui=new Window;
-            ui->window=gtk_application_window_new(app); gtk_window_set_default_size(GTK_WINDOW(ui->window),390,-1);
+            ui->window=gtk_application_window_new(app); gtk_window_set_default_size(GTK_WINDOW(ui->window),460,-1);
             window=ui->window;
             g_object_set_data(G_OBJECT(app),"preferences-window",window);
             g_object_set_data_full(G_OBJECT(window),"preferences",ui,[](gpointer p){delete static_cast<Window*>(p);});

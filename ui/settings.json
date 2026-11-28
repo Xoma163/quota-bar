@@ -24,7 +24,7 @@
     {"id":"QUOTA", "label":["Limits","Лимиты"], "rows":[
       [{"id":"LIMIT", "type":"choice", "label":["Displayed limit","Лимит на панели"], "options":[["weekly","Weekly","Недельный"],["five","5 hours","5 часов"],["both","Both limits","Оба лимита"]]}],
       [{"id":"INTERVAL", "type":"choice", "label":["Refresh interval","Частота проверки"]}],
-      [{"id":"THRESHOLD", "type":"choice", "label":["Notify when below","Уведомлять при остатке <"]}]
+      [{"id":"THRESHOLD", "type":"choice", "label":["Low quota alert","Порог уведомления"]}]
     ]},
     {"id":"NOTIFICATIONS", "label":["Notify when quota recovers","Уведомлять при восстановлении квоты"], "rows":[
       [{"id":"RECOVER_WEEK", "type":"toggle", "label":["Weekly limit","Недельный лимит"]}],

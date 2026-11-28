@@ -44,21 +44,21 @@ for section in schema['sections']:
             if kind in ('choice','edit'): visibility.append((tab,id+'_LABEL'))
             if kind == 'choice':
                 x = 45 if k == 'SERVER' else 90
-                block += [f'LTEXT "", {id}_LABEL, 8,{y+2},{x-9},11', f'COMBOBOX {id},{x},{y},{176-x},100,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP']
+                block += [f'LTEXT "", {id}_LABEL, 8,{y+2},{x-9},11', f'COMBOBOX {id},{x},{y},{204-x},100,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP']
             elif kind == 'edit':
-                block += [f'LTEXT "", {id}_LABEL, 8,{y},168,11', f'EDITTEXT {id},8,{y+12},168,27,ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP']
+                block += [f'LTEXT "", {id}_LABEL, 8,{y},196,11', f'EDITTEXT {id},8,{y+12},196,27,ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP']
             elif kind == 'button':
-                block.append(f'PUSHBUTTON "",{id},{8+88*i},{y},{85 if i==0 else 80},16')
-            elif kind == 'toggle': block.append(f'AUTOCHECKBOX "",{id},8,{y},168,12')
-            elif kind == 'value': block.append(f'LTEXT "",{id},8,{y},168,12,SS_NOPREFIX | SS_ENDELLIPSIS')
+                block.append(f'PUSHBUTTON "",{id},{8+100*i},{y},96,16')
+            elif kind == 'toggle': block.append(f'AUTOCHECKBOX "",{id},8,{y},196,12')
+            elif kind == 'value': block.append(f'LTEXT "",{id},8,{y},196,12,SS_NOPREFIX | SS_ENDELLIPSIS')
             else: raise ValueError(kind)
         y += {'choice':16,'edit':42,'button':18,'toggle':14,'value':14}[cells[0]['type']]
     y += 3
-    controls += [f'GROUPBOX "",IDC_{section["id"]},3,{first},178,{y-first}', *block]; y += 3
+    controls += [f'GROUPBOX "",IDC_{section["id"]},3,{first},206,{y-first}', *block]; y += 3
     height = max(height, y+2)
-controls.insert(0,'CONTROL "",IDC_TABS,"SysTabControl32",WS_TABSTOP,3,3,178,18')
+controls.insert(0,'CONTROL "",IDC_TABS,"SysTabControl32",WS_TABSTOP,3,3,206,18')
 write('settings_visibility.inc', '\n'.join(f'{{{t},{cid}}},' for t,cid in visibility))
-write('settings_layout.rcinc', f'IDD_SETTINGS DIALOGEX 0,0,184,{height}\nSTYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU\nEXSTYLE WS_EX_APPWINDOW\nCAPTION "QuotaBar"\nFONT 9,"Segoe UI"\nBEGIN\n' + '\n'.join(controls) + '\nEND\n')
+write('settings_layout.rcinc', f'IDD_SETTINGS DIALOGEX 0,0,212,{height}\nSTYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU\nEXSTYLE WS_EX_APPWINDOW\nCAPTION "QuotaBar"\nFONT 9,"Segoe UI"\nBEGIN\n' + '\n'.join(controls) + '\nEND\n')
 en, ru = schema['title']
 write('settings_schema.h', '#pragma once\n#include <string_view>\nnamespace schema {\nstruct Field { const char *key,*kind,*en,*ru; int row; bool windowsOnly; };\nstruct Option { const char *key,*value,*en,*ru; };\n' +
     f'inline constexpr const char *titleEn={literal(en)}, *titleRu={literal(ru)};\n' +

@@ -22,7 +22,7 @@
 }
 - (void)show {
     if (!_window) {
-        _window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,396,450)
+        _window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,480,450)
             styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
         _window.releasedWhenClosed=NO; _window.title=@"QuotaBar"; [_window center];
         __weak QBPreferences* weakSelf=self;
@@ -100,11 +100,11 @@
     NSString* address=editor.string ?: _address.stringValue ?: (hasApiAddress ? model[@"routeAddress"] : nil) ?: @"";
     _fields=fields; _window.title=model[@"title"];
     NSString* selected=_tabs.selectedTabViewItem.identifier;
-    _tabs=[[NSTabView alloc] initWithFrame:NSMakeRect(0,0,424,360)];
+    _tabs=[[NSTabView alloc] initWithFrame:NSMakeRect(0,0,480,360)];
     CGFloat height=0;
     for(NSDictionary* tab in model[@"tabs"]) {
     auto entry=[[NSTabViewItem alloc] initWithIdentifier:tab[@"id"]]; entry.label=tab[@"label"];
-    auto page=[[QBFlippedView alloc] initWithFrame:NSMakeRect(0,0,396,320)];
+    auto page=[[QBFlippedView alloc] initWithFrame:NSMakeRect(0,0,452,320)];
     entry.view=page; [_tabs addTabViewItem:entry];
     CGFloat y=10; NSInteger row=-1, column=0;
     for(NSDictionary* f in fields) {
@@ -113,14 +113,14 @@
         if([k isEqual:@"group"]) {
             if(row>=0) y+=29;
             auto heading=[NSTextField labelWithString:caption]; heading.font=[NSFont boldSystemFontOfSize:13];
-            heading.frame=NSMakeRect(12,y,370,19); [page addSubview:heading]; y+=22; row=-1; continue;
+            heading.frame=NSMakeRect(12,y,428,19); [page addSubview:heading]; y+=22; row=-1; continue;
         }
         NSInteger next=[f[@"row"] integerValue];
         if(row!=next) { if(row>=0) y+=26; row=next; column=0; }
         NSControl* c=nil;
         if([k isEqual:@"choice"]) {
             auto label=[NSTextField labelWithString:caption]; label.frame=NSMakeRect(12,y+2,164,21); [page addSubview:label];
-            auto box=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(180,y,205,24) pullsDown:NO];
+            auto box=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(180,y,260,24) pullsDown:NO];
             if([key isEqual:@"SERVER"]) {
                 _server=box; [box addItemsWithTitles:_ru ? @[@"Официальный",@"Свой API: вход через API",@"Свой API: вход через OpenAI"] :
                     @[@"Official",@"Custom API: API login",@"Custom API: OpenAI login"]];
@@ -135,29 +135,30 @@
             }
             c=box;
         } else if([key isEqual:@"ROUTE_ADDRESS"]) {
-            auto label=[NSTextField labelWithString:caption]; label.frame=NSMakeRect(12,y+2,372,21); [page addSubview:label]; y+=23;
-            _address=[[NSTextField alloc] initWithFrame:NSMakeRect(12,y,372,46)];
+            auto label=[NSTextField labelWithString:caption]; label.frame=NSMakeRect(12,y+2,428,21); [page addSubview:label]; y+=23;
+            _address=[[NSTextField alloc] initWithFrame:NSMakeRect(12,y,428,46)];
             [_address.cell setUsesSingleLineMode:NO]; [_address.cell setScrollable:NO]; [_address.cell setWraps:YES];
             _address.lineBreakMode=NSLineBreakByCharWrapping; y+=23;
             _address.stringValue=address; c=_address;
         } else if([k isEqual:@"value"]) {
-            auto text=[NSTextField labelWithString:caption]; text.frame=NSMakeRect(12,y,372,23);
+            auto text=[NSTextField labelWithString:caption]; text.frame=NSMakeRect(12,y,428,23);
             text.lineBreakMode=NSLineBreakByTruncatingTail; text.toolTip=caption; [page addSubview:text]; continue;
         } else if([k isEqual:@"toggle"]) {
-            auto b=[NSButton checkboxWithTitle:caption target:self action:@selector(action:)]; b.frame=NSMakeRect(12,y,370,24);
+            auto b=[NSButton checkboxWithTitle:caption target:self action:@selector(action:)]; b.frame=NSMakeRect(12,y,428,24);
             b.state=[f[@"value"] isEqual:@"1"] ? NSControlStateValueOn : NSControlStateValueOff; c=b;
         } else {
             auto b=[NSButton buttonWithTitle:caption target:self action:@selector(action:)];
+            if([key isEqual:@"UNINSTALL"]) b.bezelColor=NSColor.systemRedColor;
             if([key isEqual:@"ROUTE_TEST"]) _test=b;
             if([key isEqual:@"ROUTE_SAVE"]) _save=b;
-            b.frame=NSMakeRect(10+column++*188,y,185,25); c=b;
+            b.frame=NSMakeRect(10+column++*216,y,213,25); c=b;
         }
         c.target=self; c.action=@selector(action:); c.identifier=f[@"command"]; c.enabled=[f[@"enabled"] boolValue]; [page addSubview:c];
     }
     height=MAX(height,y+36);
     }
     if(selected) [_tabs selectTabViewItemWithIdentifier:selected];
-    [_window setContentSize:NSMakeSize(424,height+48)]; _tabs.frame=_window.contentView.bounds; _window.contentView=_tabs;
+    [_window setContentSize:NSMakeSize(480,height+48)]; _tabs.frame=_window.contentView.bounds; _window.contentView=_tabs;
     [self enableRoute];
     if(selection.location!=NSNotFound && _address.enabled && [_window makeFirstResponder:_address])
         _address.currentEditor.selectedRange=selection;
