@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory() as temp:
     app = root / 'QuotaBar.app'
     subprocess.run(['ditto', 'package/QuotaBar.app', app], check=True)
     plist = app / 'Contents/Info.plist'
+    subprocess.run(['plutil', '-replace', 'CFBundleShortVersionString', '-string', f'{int(build)-1}.0.0', plist], check=True)
     subprocess.run(['plutil', '-replace', 'CFBundleVersion', '-string', str(int(build)-1), plist], check=True)
     subprocess.run(['codesign', '--force', '--sign', '-', app], check=True)
     with ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=feed)) as server:

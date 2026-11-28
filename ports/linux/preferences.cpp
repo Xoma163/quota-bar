@@ -141,20 +141,17 @@ void invoke(Window* ui,const char* cmd) {
         gtk_widget_set_sensitive(ui->body,FALSE);
         auto task=g_task_new(ui->window,nullptr,[](GObject* window,GAsyncResult* result,gpointer app){
             auto ui=static_cast<Window*>(g_object_get_data(window,"preferences"));
-            bool ok=g_task_propagate_boolean(G_TASK(result),nullptr);
+            auto status=g_task_propagate_int(G_TASK(result),nullptr);
             if(ui->window) {
                 ui->busy=false;
                 gtk_widget_set_sensitive(ui->body,TRUE);
-                notice(ui,ok?(ui->russian?"Соединение установлено.":"Connection succeeded."):
-                    (ui->russian?"Не удалось установить соединение.":"Connection failed."));
+                notice(ui,proxysettings::probeMessage(int(status),ui->russian));
             }
             g_application_release(G_APPLICATION(app));
         },app);
         g_task_set_task_data(task,proxyText(ui),g_free);
         g_task_run_in_thread(task,[](GTask* task,gpointer,gpointer draft,GCancellable*){
-            bool ok=false;
-            try { ok=proxysettings::test(static_cast<const char*>(draft)); } catch(...) {}
-            g_task_return_boolean(task,ok);
+            g_task_return_int(task,proxysettings::probeStatus(static_cast<const char*>(draft)));
         });
         g_object_unref(task);
         return;

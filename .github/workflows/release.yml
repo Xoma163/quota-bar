@@ -192,6 +192,7 @@ jobs:
           app=package/QuotaBar.app
           plist="$app/Contents/Info.plist"
           plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$plist"
+          plutil -replace CFBundleShortVersionString -string "${GITHUB_RUN_NUMBER}.0.0" "$plist"
           if [[ -n "$PUBLIC" ]]; then
             plutil -insert SUPublicEDKey -string "$(printf %s "$PUBLIC" | tr -d '\r\n')" "$plist"
             plutil -insert SUFeedURL -string https://github.com/Xoma163/quota-bar/releases/latest/download/appcast.xml "$plist"
@@ -268,7 +269,7 @@ jobs:
           : "${KEY:?SPARKLE_PRIVATE_KEY is required when SPARKLE_PUBLIC_KEY is set}"
           sig=$(printf '%s\n' "$KEY" | "$RUNNER_TEMP/sparkle/bin/sign_update" --ed-key-file - QuotaBar-macos-universal.zip)
           cat > appcast.xml <<EOF
-          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>QuotaBar</title><item><title>QuotaBar build $GITHUB_RUN_NUMBER</title><sparkle:version>$GITHUB_RUN_NUMBER</sparkle:version><enclosure url="https://github.com/Xoma163/quota-bar/releases/download/build-$GITHUB_RUN_NUMBER/QuotaBar-macos-universal.zip" type="application/zip" $sig /></item></channel></rss>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>QuotaBar</title><item><title>QuotaBar build $GITHUB_RUN_NUMBER</title><sparkle:version>$GITHUB_RUN_NUMBER</sparkle:version><sparkle:shortVersionString>${GITHUB_RUN_NUMBER}.0.0</sparkle:shortVersionString><enclosure url="https://github.com/Xoma163/quota-bar/releases/download/build-$GITHUB_RUN_NUMBER/QuotaBar-macos-universal.zip" type="application/zip" $sig /></item></channel></rss>
           EOF
           printf '%s\n' "$KEY" | "$RUNNER_TEMP/sparkle/bin/sign_update" --ed-key-file - appcast.xml
           python3 - <<'PY' > "$RUNNER_TEMP/sparkle-verify.txt"

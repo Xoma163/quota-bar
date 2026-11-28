@@ -38,12 +38,12 @@ inline void pipe(Handle& reader, Handle& writer, SECURITY_ATTRIBUTES& security, 
 }
 
 inline http::Response send(const std::string& proxy, const std::wstring& url, const std::wstring& headers,
-                           const std::string& body, std::size_t limit, bool release) {
+                           const std::string& body, std::size_t limit, bool release, ULONGLONG deadline) {
     if (proxy.size() > 16384 || url.size() > 16384 || headers.size() > 65536 || body.size() > 1048576 ||
         (proxy.rfind("http://", 0) != 0 && proxy.rfind("socks5h://", 0) != 0)) fail();
-    std::string config = "silent\ngloboff\nproto = \"=https\"\nnoproxy = \"\"\nconnect-timeout = 8\n"
+    std::string config = "silent\ngloboff\nproto = \"=https\"\nnoproxy = \"\"\nconnect-timeout = 5\nmax-time = 5\n"
                          "user-agent = \"QuotaBar/0.1\"\nwrite-out = \"%{http_code}\"\n";
-    config += release ? "location\nproto-redir = \"=https\"\nmax-redirs = 8\nmax-time = 120\n" : "max-time = 30\n";
+    if (release) config += "location\nproto-redir = \"=https\"\nmax-redirs = 8\n";
     option(config, "proxy", proxy);
     option(config, "url", ascii(url));
     auto lines = ascii(headers);
@@ -100,7 +100,8 @@ inline http::Response send(const std::string& proxy, const std::wstring& url, co
     std::string result;
     try {
         watchdog = std::thread([&] {
-            if (WaitForSingleObject(process.get(), release ? 125000 : 35000) != WAIT_OBJECT_0)
+            const auto now = GetTickCount64();
+            if (now >= deadline || WaitForSingleObject(process.get(), static_cast<DWORD>(deadline - now)) != WAIT_OBJECT_0)
                 TerminateProcess(process.get(), 1);
         });
         DWORD count;
@@ -119,7 +120,7 @@ inline http::Response send(const std::string& proxy, const std::wstring& url, co
         throw;
     }
     DWORD exitCode;
-    if (!GetExitCodeProcess(process.get(), &exitCode) || exitCode || result.size() < 3) fail();
+    if (GetTickCount64() >= deadline || !GetExitCodeProcess(process.get(), &exitCode) || exitCode || result.size() < 3) fail();
     auto digits = result.substr(result.size() - 3);
     if (digits.find_first_not_of("0123456789") != digits.npos || digits[0] < '1' || digits[0] > '5') fail();
     unsigned status = static_cast<unsigned>(std::stoi(digits));

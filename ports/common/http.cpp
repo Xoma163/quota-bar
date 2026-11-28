@@ -42,8 +42,8 @@ Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& h
     set(CURLOPT_SSL_VERIFYHOST, 2L);
     set(CURLOPT_FOLLOWLOCATION, 0L);
     set(CURLOPT_HTTPHEADER, fields.get());
-    set(CURLOPT_TIMEOUT, 25L);
-    set(CURLOPT_CONNECTTIMEOUT, 8L);
+    set(CURLOPT_TIMEOUT, 5L);
+    set(CURLOPT_CONNECTTIMEOUT, 5L);
     set(CURLOPT_NOSIGNAL, 1L);
     set(CURLOPT_USERAGENT, "QuotaBar/0.2");
     set(CURLOPT_WRITEFUNCTION, append);
@@ -73,7 +73,7 @@ bool http::downloadUpdateAsset(const std::string& build,const std::string& name)
     auto set=[&](CURLoption k,auto v){return curl_easy_setopt(h.get(),k,v)==CURLE_OK;};
     return set(CURLOPT_PROXY,proxy.c_str()) && set(CURLOPT_NOPROXY,"") && set(CURLOPT_URL,url.c_str()) &&
         set(CURLOPT_PROTOCOLS_STR,"https") && set(CURLOPT_REDIR_PROTOCOLS_STR,"https") && set(CURLOPT_FOLLOWLOCATION,1L) &&
-        set(CURLOPT_FAILONERROR,1L) && set(CURLOPT_TIMEOUT,180L) && set(CURLOPT_MAXFILESIZE_LARGE,curl_off_t(128*1024*1024)) &&
+        set(CURLOPT_FAILONERROR,1L) && set(CURLOPT_TIMEOUT,5L) && set(CURLOPT_MAXFILESIZE_LARGE,curl_off_t(128*1024*1024)) &&
         curl_easy_perform(h.get())==CURLE_OK;
 }
 #endif

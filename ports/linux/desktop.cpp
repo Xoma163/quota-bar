@@ -19,6 +19,7 @@ bool presentCode(const std::string& code,const std::string& url, bool ru, const 
     gtk_box_pack_start(GTK_BOX(gtk_message_dialog_get_message_area(GTK_MESSAGE_DIALOG(dialog))), link, FALSE, FALSE, 0);
     gtk_widget_show(link);
     gtk_dialog_add_buttons(GTK_DIALOG(dialog), ru ? "Копировать код" : "Copy code", 1,
+                           ru ? "Копировать ссылку" : "Copy link", 2,
                            ru ? "Отмена" : "Cancel", GTK_RESPONSE_CANCEL, nullptr);
     int result;
     struct Watch { GtkDialog* dialog; const account::Ready& ready; } watch{GTK_DIALOG(dialog), ready};
@@ -27,8 +28,10 @@ bool presentCode(const std::string& code,const std::string& url, bool ru, const 
         if (watch.ready()) gtk_dialog_response(watch.dialog, GTK_RESPONSE_OK);
         return G_SOURCE_CONTINUE;
     }, &watch);
-    while ((result = gtk_dialog_run(GTK_DIALOG(dialog))) == 1)
-        gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), code.c_str(), -1);
+    while ((result = gtk_dialog_run(GTK_DIALOG(dialog))) == 1 || result == 2) {
+        if (auto clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD))
+            gtk_clipboard_set_text(clipboard, result == 1 ? code.c_str() : url.c_str(), -1);
+    }
     g_source_remove(timer);
     gtk_widget_destroy(dialog);
     while (gtk_events_pending()) gtk_main_iteration();

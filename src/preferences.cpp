@@ -205,9 +205,8 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         if (self && wp && self->proxyTest_ == wp) {
             self->proxyTest_ = 0;
             EnableWindow(GetDlgItem(w, IDC_PROXY_TEST), TRUE);
-            MessageBoxW(w, lp ? dialogText(w,L"Соединение установлено.",L"Connection succeeded.")
-                              : dialogText(w,L"Не удалось установить соединение.",L"Connection failed."),
-                        L"QuotaBar", lp ? MB_ICONINFORMATION : MB_ICONWARNING);
+            auto message=proxysettings::probeMessage(static_cast<int>(lp),GetPropW(w,L"QuotaBar.Russian")!=nullptr);
+            MessageBoxW(w,wideText(message.c_str()).c_str(),L"QuotaBar",lp==200 || lp==401 ? MB_ICONINFORMATION : MB_ICONWARNING);
         }
         return TRUE;
     }
@@ -292,10 +291,9 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
                     if (url.size() == static_cast<size_t>(length)) {
                         if (testing) {
                             std::thread([w, token=self->proxyTest_, draft=std::move(url)]() mutable {
-                                bool ok = false;
-                                try { ok = proxysettings::test(draft); } catch (const std::exception&) {}
+                                int status=proxysettings::probeStatus(draft);
                                 if (!draft.empty()) SecureZeroMemory(draft.data(), draft.size());
-                                PostMessageW(w, proxyTestDone, token, ok);
+                                PostMessageW(w, proxyTestDone, token, status);
                             }).detach();
                         } else if(self->demo_) proxysettings::curlUrl(url); // Validate only; never change the user's proxy in preview.
                         else proxysettings::save(url);

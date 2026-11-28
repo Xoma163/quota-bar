@@ -35,5 +35,20 @@ inline std::string curlUrl(const std::string& raw) {
 }
 std::string load();
 bool test(const std::string& draft);
+// HTTP status if the API replied, negative category on transport failure.
+int probeStatus(const std::string& draft);
+inline std::string probeMessage(int status,bool ru) {
+    if(status==200 || status==401) return ru?"API OpenAI доступен.":"OpenAI API reachable.";
+    if(status==407) return ru?"Прокси отклонил авторизацию (HTTP 407).":"Proxy authentication rejected (HTTP 407).";
+    if(status>0) return (ru?"Получен ответ от API OpenAI: HTTP ":"OpenAI API replied: HTTP ")+std::to_string(status)+".";
+    switch(status){
+    case -1:return ru?"Некорректный адрес прокси.":"Invalid proxy URL.";
+    case -2:return ru?"Время ожидания истекло (5 секунд).":"Request timed out (5 seconds).";
+    case -3:return ru?"Не удалось согласовать соединение SOCKS5. Проверьте авторизацию и доступ к chatgpt.com.":"SOCKS5 negotiation failed. Check credentials and access to chatgpt.com.";
+    case -4:return ru?"Не удалось установить защищённое соединение TLS.":"Could not establish a trusted TLS connection.";
+    case -5:return ru?"Не удалось подключиться. Проверьте имя, порт и доступность сервера.":"Could not connect. Check the server name, port and reachability.";
+    default:return ru?"Не удалось получить ответ API OpenAI.":"No response from the OpenAI API.";
+    }
+}
 void save(const std::string&);
 }

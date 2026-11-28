@@ -63,16 +63,15 @@
         NSUInteger generation=++_proxyTestGeneration;
         __weak QBPreferences* weakSelf=self;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-            bool ok=false;
+            int status=0;
             try {
-                ok=proxysettings::test(std::string(draft.UTF8String,[draft lengthOfBytesUsingEncoding:NSUTF8StringEncoding]));
+                status=proxysettings::probeStatus(std::string(draft.UTF8String,[draft lengthOfBytesUsingEncoding:NSUTF8StringEncoding]));
             } catch(...) {}
             dispatch_async(dispatch_get_main_queue(), ^{
                 QBPreferences* prefs=weakSelf;
                 if(!prefs || prefs->_proxyTestGeneration!=generation || !prefs->_window.visible) return;
                 NSAlert* alert=[NSAlert new];
-                alert.messageText=ok ? (prefs->_ru ? @"Подключение установлено." : @"Connection succeeded.")
-                                     : (prefs->_ru ? @"Не удалось подключиться." : @"Connection failed.");
+                alert.messageText=[NSString stringWithUTF8String:proxysettings::probeMessage(status,prefs->_ru).c_str()];
                 [alert beginSheetModalForWindow:prefs->_window completionHandler:nil];
             });
         });

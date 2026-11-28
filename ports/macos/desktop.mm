@@ -66,15 +66,15 @@ bool presentCode(const std::string& code,const std::string& url, bool ru, const 
     alert.informativeText = [NSString stringWithFormat:@"%@\n%@\n\n%@", instruction, address,
         ru ? @"После подтверждения окно закроется само." : @"This window closes automatically after confirmation."];
     [alert addButtonWithTitle:ru ? @"Копировать код" : @"Copy code"];
-    [alert addButtonWithTitle:ru ? @"Отмена" : @"Cancel"];
     [alert addButtonWithTitle:ru ? @"Копировать ссылку" : @"Copy link"];
+    [alert addButtonWithTitle:ru ? @"Отмена" : @"Cancel"];
     NSTimer* timer = [NSTimer timerWithTimeInterval:0.2 repeats:YES block:^(NSTimer*) {
         if (ready()) [NSApp stopModalWithCode:NSModalResponseOK];
     }];
     [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
     for (;;) {
         auto result = [alert runModal];
-        if (result != NSAlertFirstButtonReturn && result != NSAlertThirdButtonReturn) { [timer invalidate]; return result == NSModalResponseOK; }
+        if (result != NSAlertFirstButtonReturn && result != NSAlertSecondButtonReturn) { [timer invalidate]; return result == NSModalResponseOK; }
         [NSPasteboard.generalPasteboard clearContents];
         [NSPasteboard.generalPasteboard setString:(result == NSAlertFirstButtonReturn ? alert.messageText : address) forType:NSPasteboardTypeString];
     }
