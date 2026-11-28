@@ -23,6 +23,9 @@ int main() {
     check(route::devicePage(gw,"https://auth.openai.com/codex/device")=="https://auth.openai.com/codex/device","official verification issuer");
     bool blocked=false;try{route::devicePage(gw,"https://unrelated.example/device");}catch(const std::exception&){blocked=true;}
     check(blocked,"untrusted device verification host");
+    std::string prefilled="https://gateway.example:8443/device?user_code=TEST-ONLY";
+    check(route::devicePage(gw,"",prefilled)==prefilled,"trusted prefilled link");
+    check(route::devicePage(gw,"","https://other.example/device?user_code=TEST")==route::devicePage(gw,""),"reject cross-origin prefill");
     route::Config split{"api-openai",gw.address};
     check(route::useGateway(gw,false) && route::useGateway(gw,true),"gateway handles both API and auth");
     check(!route::useGateway(split,false) && route::useGateway(split,true),"keep OpenAI OAuth off the usage gateway");

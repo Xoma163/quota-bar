@@ -42,4 +42,14 @@ inline std::string devicePage(const Config& config,const std::string& supplied) 
        (config.mode=="api" && page.host==endpoint.host && page.port==endpoint.port)) return supplied;
     throw std::runtime_error("Unexpected verification host");
 }
+inline std::string devicePage(const Config& config,const std::string& supplied,const std::string& complete) {
+    const auto manual=devicePage(config,supplied);
+    if(complete.empty() || complete.size()>4096 || complete.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/-._~?&=%+")!=complete.npos) return manual;
+    try {
+        auto base=parse({"api",manual});
+        auto target=parse({"api",complete.substr(0,complete.find('?'))});
+        if(target.host==base.host && target.port==base.port) return complete;
+    } catch(const std::exception&) { /* Invalid optional link: keep manual login available. */ }
+    return manual;
+}
 }

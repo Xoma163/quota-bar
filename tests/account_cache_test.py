@@ -44,3 +44,10 @@ with tempfile.TemporaryDirectory() as home:
     (folder/'connection.json').write_text(json.dumps(dict(mode='proxy',address='http://localhost:3128')))
     assert route('peek')['routeAddress']==''
     assert route('route-save=official|')['routeAddress']==''
+    result=route('login','login403')
+    assert result['signedIn'] and result['stale'] and not result['hasWeek']
+    assert result['notice'].startswith('Signed in, but') and '403' in result['notice']
+    assert 'private-fixture-response' not in str(result) and 'fixture-access' not in str(result)
+    assert 'notice' not in route('peek','login403')
+    path.write_text('{broken')
+    assert 'state.json' in route('refresh')['notice'] and path.read_text()=='{broken'

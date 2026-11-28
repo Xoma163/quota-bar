@@ -24,7 +24,7 @@ SignOutResult signOut();
 // Call on the single network worker. The callback presents the code locally.
 using Ready = std::function<bool()>;
 // The optional verification URI is untrusted until checked against the active route.
-using CodePrompt = std::function<bool(const std::string&, const std::string&, const Ready&)>;
+using CodePrompt = std::function<bool(const std::string&, const std::string&, const std::string&, const Ready&)>;
 void signIn(const CodePrompt& presentCode, const std::function<bool()>& cancelled);
 quota::Snapshot readUsage();
 

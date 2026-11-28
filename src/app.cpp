@@ -15,8 +15,13 @@
 namespace {
 constexpr auto controllerClass = L"CodexQuotaBar.Controller";
 constexpr UINT_PTR tickTimer = 1, alertTimer = 2;
-void openProviderUrl(HWND owner, std::string_view url) {
-    ShellExecuteW(owner, L"open", std::wstring(url.begin(), url.end()).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+void openUrl(HWND owner, std::string_view url, bool ru) {
+    std::wstring address(url.begin(), url.end());
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(owner,L"open",address.c_str(),nullptr,nullptr,SW_SHOWNORMAL)) <= 32) {
+        auto message = (ru ? L"Не удалось открыть браузер. Откройте адрес вручную:\n\n" :
+                             L"Could not open the browser. Open this address manually:\n\n") + address;
+        MessageBoxW(owner,message.c_str(),L"QuotaBar",MB_ICONWARNING);
+    }
 }
 bool russianUI(language::Mode mode) {
     return language::russian(mode, PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_RUSSIAN);
@@ -102,7 +107,7 @@ LRESULT Application::handle(UINT msg, WPARAM wp, LPARAM lp) {
     }
 }
 
-void Application::refresh(bool login) {
+void Application::refresh(bool login, bool manual) {
     if (busy() || quitting_) return;
     nextRead_ = GetTickCount64() + intervalMinutes_ * 60000ULL;
     if (demo_) {
@@ -115,12 +120,16 @@ void Application::refresh(bool login) {
         return;
     }
     if (!login && !signedIn_ && !vaultUnavailable_) return;
+    interactiveRead_ = login || manual;
+    loginRead_ = login;
+    loginCompleted_ = false;
     pending_ = std::async(std::launch::async, [this, login, ru = russian_] {
-        if (login) account::signIn([this, ru](const std::string& code,const std::string& supplied, const account::Ready& ready) {
-            auto page=route::devicePage(routewin::load(),supplied);
-            openProviderUrl(nullptr, page);
+        if (login) account::signIn([this, ru](const std::string& code,const std::string& supplied,const std::string& complete, const account::Ready& ready) {
+            auto page=route::devicePage(routewin::load(),supplied,complete);
+            openUrl(nullptr, page, ru);
             return showSignInCode(window_, std::wstring(code.begin(), code.end()),page, ru, ready);
         }, [this] { return quitting_.load(); });
+        loginCompleted_ = login;
         return account::readUsage();
     });
 }
@@ -133,8 +142,14 @@ std::optional<quota::Window> Application::selected() const {
 
 void Application::tick() {
     if(installing_.valid() && installing_.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
-        if(installing_.get()) {SendMessageW(window_,WM_CLOSE,0,0);return;}
-        if(!quitting_) MessageBoxW(window_,tr(L"Обновление не установлено. Проверьте соединение и права на запись, затем повторите.",L"Update not installed. Check the connection and write permissions, then retry."),L"QuotaBar",MB_ICONWARNING);
+        try {
+            if(installing_.get()) {SendMessageW(window_,WM_CLOSE,0,0);return;}
+            if(!quitting_) MessageBoxW(window_,tr(L"Обновление не установлено. Проверьте соединение и права на запись, затем повторите.",L"Update not installed. Check the connection and write permissions, then retry."),L"QuotaBar",MB_ICONWARNING);
+        } catch (const update::RollbackError& e) {
+            auto message = tr(L"Не удалось восстановить прежнюю версию. Запишите путь ниже и закройте QuotaBar. Сохраните резервную копию и скопируйте её рядом под исходным именем .exe без суффикса .previous-…:\n\n",
+                              L"Could not restore the previous version. Note the path below and exit QuotaBar. Keep the backup and copy it alongside itself using the original .exe name, without the .previous-… suffix:\n\n") + e.backup;
+            MessageBoxW(window_,message.c_str(),L"QuotaBar",MB_ICONERROR);
+        }
     }
     if (checkingRelease_.valid() && checkingRelease_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         int latest = checkingRelease_.get();
@@ -143,7 +158,10 @@ void Application::tick() {
     if (signingOut_.valid() && signingOut_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         const auto result = signingOut_.get();
         data_ = {}; updated_ = resetChecked_ = 0;
-        if (result.localCredentialsCleared) { setAlertMask(0); depleted_=0; settings::write(L"depleted",0); }
+        if (result.localCredentialsCleared) {
+            setAlertMask(0); depleted_=0;
+            if (!settings::write(L"depleted",0)) OutputDebugStringW(L"QuotaBar: could not save depletion state.\n");
+        }
         failure_=health::None; retryNetwork_=false;
         signedIn_ = !result.localCredentialsCleared;
         error_.clear();
@@ -155,6 +173,7 @@ void Application::tick() {
         if (!quitting_ && !error_.empty()) MessageBoxW(window_, error_.c_str(), L"QuotaBar", MB_ICONWARNING);
     }
     if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        std::wstring notice;
         try {
             data_ = pending_.get();
             if(privacy_) data_.email.clear();
@@ -162,10 +181,13 @@ void Application::tick() {
             error_.clear();
             failure_=health::None; retryNetwork_=false;
             auto recovery=health::observe(data_,depleted_,recoverMask_);
-            if(recovery.depleted!=depleted_) { depleted_=recovery.depleted; settings::write(L"depleted",depleted_); }
+            if(recovery.depleted!=depleted_) {
+                depleted_=recovery.depleted;
+                if (!settings::write(L"depleted",depleted_)) OutputDebugStringW(L"QuotaBar: could not save depletion state.\n");
+            }
             if (!quitting_) updateAlert(recovery.restored);
         } catch (const std::exception& e) {
-            std::string reason = e.what();
+            std::string_view reason = e.what();
             DWORD network=0;
             failure_=health::classify(reason,IsNetworkAlive(&network)!=FALSE);
             retryNetwork_=failure_==health::Connection || failure_==health::Offline;
@@ -174,13 +196,15 @@ void Application::tick() {
             if(auto start=dynamic_cast<const account::DeviceStartError*>(&e);start && !quitting_) {
                 auto text=account::deviceStartMessage(start->status,russian_);
                 auto n=MultiByteToWideChar(CP_UTF8,0,text.c_str(),-1,nullptr,0);
-                std::wstring notice(n,0); MultiByteToWideChar(CP_UTF8,0,text.c_str(),-1,notice.data(),n);
-                MessageBoxW(window_,notice.c_str(),L"QuotaBar",MB_ICONWARNING);
+                notice.resize(n); MultiByteToWideChar(CP_UTF8,0,text.c_str(),-1,notice.data(),n);
+            } else if (interactiveRead_ && !quitting_ && reason != "Cancelled") {
+                notice = health::failureNotice(failure_, russian_, loginCompleted_, loginRead_);
             }
         }
         try { signedIn_ = account::signedIn(); vaultUnavailable_=false; }
         catch(const std::exception&) { vaultUnavailable_=true; failure_=health::Vault; }
         nextRead_ = GetTickCount64() + (retryNetwork_ ? 60000ULL : intervalMinutes_ * 60000ULL);
+        if (!notice.empty()) MessageBoxW(preferences_.handle() ? preferences_.handle() : window_,notice.c_str(),L"QuotaBar",MB_ICONWARNING);
     }
     if (quitting_) { if (!busy()) DestroyWindow(window_); return; }
     if(retryNetwork_ && signedIn_ && !busy()) {
@@ -229,6 +253,7 @@ std::wstring Application::status() const {
     else if (pending_.valid()) result += tr(L" · Обновление…", L" · Updating…");
     else if (!error_.empty()) result += L" · " + error_;
     if(failure_!=health::None) result += std::wstring(L" · ")+health::reason(failure_,russian_);
+    if(data_.resetDetailsFailed) result+=tr(L" · Подробности сбросов недоступны.",L" · Reset details unavailable.");
     return result;
 }
 
@@ -246,15 +271,21 @@ void Application::openMenu() {
 }
 
 void Application::command(int cmd) {
+    auto save = [&](const wchar_t* name, int value) {
+        if (!settings::write(name,value))
+            MessageBoxW(preferences_.handle() ? preferences_.handle() : window_,tr(
+                L"Настройка изменена только до перезапуска. Проверьте права на запись файла .ini рядом с программой и повторите изменение.",
+                L"This change applies only until restart. Check write permissions for the .ini file next to the app, then change the setting again."),L"QuotaBar",MB_ICONWARNING);
+    };
     if (cmd == menu::AllDisplays || cmd >= menu::MonitorBase) {
         monitor_ = cmd == menu::AllDisplays ? 0 : cmd - menu::MonitorBase;
-        settings::write(L"monitor", monitor_);
+        save(L"monitor", monitor_);
         tick();
         return;
     }
     for (int minutes : polling::minutes) if (cmd == menu::IntervalBase + minutes) {
         intervalMinutes_ = minutes;
-        settings::write(L"intervalMinutes", minutes);
+        save(L"intervalMinutes", minutes);
         nextRead_ = GetTickCount64() + minutes * 60000ULL;
         return;
     }
@@ -266,13 +297,12 @@ void Application::command(int cmd) {
     case menu::SystemLanguage: case menu::RussianLanguage: case menu::EnglishLanguage:
         languageMode_ = language::mode(cmd - menu::SystemLanguage);
         russian_ = russianUI(languageMode_);
-        if (!settings::write(L"language", static_cast<int>(languageMode_)))
-            MessageBoxW(window_, tr(L"Не удалось сохранить язык.", L"Could not save the language setting."), L"QuotaBar", MB_ICONWARNING);
+        save(L"language", static_cast<int>(languageMode_));
         tick();
         break;
-    case menu::Refresh: refresh(); break;
+    case menu::Refresh: refresh(false, true); break;
     case menu::OpenGitHub:
-        ShellExecuteW(window_, L"open", L"https://github.com/Xoma163/quota-bar", nullptr, nullptr, SW_SHOWNORMAL);
+        openUrl(preferences_.handle() ? preferences_.handle() : window_, "https://github.com/Xoma163/quota-bar", russian_);
         break;
     case menu::Updates:
         if (!installing_.valid() && !checkingRelease_.valid()) checkingRelease_ = std::async(std::launch::async, release::latest);
@@ -281,22 +311,22 @@ void Application::command(int cmd) {
     case menu::Logout:
         if (signedIn_ && !busy() && !quitting_) signingOut_ = std::async(std::launch::async, account::signOut);
         break;
-    case menu::Usage: openProviderUrl(window_, account::activeProvider().usageUrl); break;
+    case menu::Usage: openUrl(window_, account::activeProvider().usageUrl, russian_); break;
     case menu::Startup:
         if (!settings::setStartAtLogin(!settings::startsAtLogin(),privacy_))
             MessageBoxW(window_, tr(L"Не удалось изменить автозапуск", L"Could not change startup setting"), L"QuotaBar", MB_ICONERROR);
         break;
     case menu::Weekly: case menu::FiveHour: case menu::Both:
         style_.limits = cmd == menu::Both ? indicator::Limits::Both : cmd == menu::FiveHour ? indicator::Limits::FiveHour : indicator::Limits::Weekly;
-        settings::write(L"displayLimits", static_cast<int>(style_.limits)); tick(); break;
+        save(L"displayLimits", static_cast<int>(style_.limits)); tick(); break;
     case menu::WithTimer: case menu::OnlyPercent: case menu::OnlyTime: case menu::WithDate:
         style_.format = static_cast<indicator::Format>(cmd - menu::WithTimer);
-        settings::write(L"displayFormat", cmd - menu::WithTimer); tick(); break;
+        save(L"displayFormat", cmd - menu::WithTimer); tick(); break;
     case menu::ShowIcon:
-        style_.icon = !style_.icon; settings::write(L"showIcon", style_.icon); tick(); break;
+        style_.icon = !style_.icon; save(L"showIcon", style_.icon); tick(); break;
     case menu::RecoverWeek: case menu::RecoverFive:
         recoverMask_^=cmd==menu::RecoverWeek ? 1 : 2;
-        settings::write(L"recoverMask",recoverMask_); break;
+        save(L"recoverMask",recoverMask_); break;
     case menu::Quit: PostMessageW(window_, WM_CLOSE, 0, 0); break;
     case menu::Uninstall: {
         if(demo_ || quitting_ || busy() || checkingRelease_.valid()) break;
@@ -327,7 +357,7 @@ void Application::command(int cmd) {
             const int next = cmd == menu::Off ? -1 : cmd - menu::Threshold;
             if (next < 0) setAlertMask(0);
             threshold_ = next;
-            settings::write(L"threshold", threshold_);
+            save(L"threshold", threshold_);
             if (error_.empty() && failure_==health::None) updateAlert();
         }
     }
@@ -336,7 +366,7 @@ void Application::command(int cmd) {
 void Application::setAlertMask(int mask) {
     if (mask == alertMask_) return;
     alertMask_ = mask;
-    if (!demo_) settings::write(L"alertMask", mask);
+    if (!demo_ && !settings::write(L"alertMask", mask)) OutputDebugStringW(L"QuotaBar: could not save alert state.\n");
 }
 
 void Application::updateAlert(int restored) {

@@ -154,7 +154,13 @@ void invoke(Window* ui,const char* cmd) {
         routeCommand=std::string(cmd)+"="+ui->routeMode+"|"+(custom?ui->routeAddress:"");
         cmd=routeCommand.c_str();
     }
-    if(std::string_view(cmd)=="github") {g_app_info_launch_default_for_uri("https://github.com/Xoma163/quota-bar",nullptr,nullptr);return;}
+    if(std::string_view(cmd)=="github") {
+        const char* url="https://github.com/Xoma163/quota-bar";
+        if(!g_app_info_launch_default_for_uri(url,nullptr,nullptr))
+            notice(ui,std::string(ui->russian?"Не удалось открыть браузер. Откройте этот адрес вручную:\n":
+                "Could not open the browser. Open this address manually:\n")+url);
+        return;
+    }
     if(ui->retry) {g_source_remove(ui->retry); ui->retry=0;}
     if(std::string_view(cmd)=="uninstall") {
         bool ru=ui->russian;

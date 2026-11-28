@@ -66,7 +66,7 @@ int main() {
     auto unreadable=account::signOut();
     check(!unreadable.revocationConfirmed && unreadable.localCredentialsCleared && savedToken.empty() && before==attempts);
     signingIn=true; readFailure=false;bool prompted=false;
-    account::signIn([&](const std::string& code,const std::string& uri,const account::Ready&) {
+    account::signIn([&](const std::string& code,const std::string& uri,const std::string&,const account::Ready&) {
         prompted=code=="fixture-code" && uri=="https://gateway.example/device";return true;
     },[]{return false;});
     check(prompted && savedToken=="fixture-refresh");

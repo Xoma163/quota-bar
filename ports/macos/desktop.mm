@@ -56,28 +56,35 @@ bool russian() { return [NSLocale.preferredLanguages.firstObject hasPrefix:@"ru"
 bool presentCode(const std::string& code,const std::string& url, bool ru, const account::Ready& ready) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:[NSString stringWithUTF8String:url.c_str()]]];
+    NSString* address = [NSString stringWithUTF8String:url.c_str()];
+    NSURL* page = address.length ? [NSURL URLWithString:address] : nil;
+    BOOL opened = page && [NSWorkspace.sharedWorkspace openURL:page];
     [NSApp activateIgnoringOtherApps:YES];
     NSAlert* alert = [NSAlert new];
     alert.messageText = [NSString stringWithUTF8String:code.c_str()];
-    alert.informativeText = [NSString stringWithFormat:(ru ? @"Введите код на странице %s. После подтверждения окно закроется само." : @"Enter this code at %s. This window closes automatically after confirmation."), url.c_str()];
+    NSString* instruction = opened ? (ru ? @"Введите код на странице:" : @"Enter this code at:")
+        : (ru ? @"Не удалось открыть браузер. Откройте ссылку вручную и введите код:" : @"Couldn’t open the browser. Open this link manually and enter the code:");
+    alert.informativeText = [NSString stringWithFormat:@"%@\n%@\n\n%@", instruction, address,
+        ru ? @"После подтверждения окно закроется само." : @"This window closes automatically after confirmation."];
     [alert addButtonWithTitle:ru ? @"Копировать код" : @"Copy code"];
     [alert addButtonWithTitle:ru ? @"Отмена" : @"Cancel"];
+    [alert addButtonWithTitle:ru ? @"Копировать ссылку" : @"Copy link"];
     NSTimer* timer = [NSTimer timerWithTimeInterval:0.2 repeats:YES block:^(NSTimer*) {
         if (ready()) [NSApp stopModalWithCode:NSModalResponseOK];
     }];
     [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
     for (;;) {
         auto result = [alert runModal];
-        if (result != NSAlertFirstButtonReturn) { [timer invalidate]; return result == NSModalResponseOK; }
+        if (result != NSAlertFirstButtonReturn && result != NSAlertThirdButtonReturn) { [timer invalidate]; return result == NSModalResponseOK; }
         [NSPasteboard.generalPasteboard clearContents];
-        [NSPasteboard.generalPasteboard setString:alert.messageText forType:NSPasteboardTypeString];
+        [NSPasteboard.generalPasteboard setString:(result == NSAlertFirstButtonReturn ? alert.messageText : address) forType:NSPasteboardTypeString];
     }
 }
-void notify(const std::string& message) {
+bool notify(const std::string& message) {
     NSUserNotification* notification = [NSUserNotification new];
     notification.title = @"QuotaBar";
     notification.informativeText = [NSString stringWithUTF8String:message.c_str()];
     [NSUserNotificationCenter.defaultUserNotificationCenter deliverNotification:notification];
+    return true;
 }
 }

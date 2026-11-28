@@ -73,7 +73,7 @@ Object readState(const fs::path& file) {
     if (!fs::exists(file)) return {};
     std::ifstream in(file);
     std::string text{std::istreambuf_iterator<char>(in), {}};
-    try { return json::parse(text).get<Object>(); } catch (...) { return {}; }
+    return json::parse(text).get<Object>();
 }
 void writeState(const fs::path& path, const Object& state) {
     auto temp = path.string() + ".new";
@@ -132,6 +132,8 @@ Object view(const Object& state, std::time_t now, bool busy) {
     } else info = ru ? "Войдите для просмотра лимитов" : "Sign in to see usage";
     if (number(state, "failed")) info += " · "+utf8(health::reason(static_cast<health::Failure>(number(state,"failure",health::Other)),ru));
     if (busy) info += " …";
+    if(number(state,"notificationFailed")) info+=ru?" · Не удалось показать уведомление. Проверьте службу уведомлений.":" · Notification failed. Check your desktop notification service.";
+    if(number(state,"resetDetailsFailed")) info+=ru?" · Подробности сбросов недоступны.":" · Reset details unavailable.";
     Object out{{"label", Value(label)}, {"status", Value(info)},
                {"stale", Value(!updated || number(state, "failed") != 0 || now - updated > interval*60+60)},
                {"both", Value(number(state, "week", -1) >= 0 && number(state, "five", -1) >= 0)},
@@ -180,7 +182,16 @@ Object run(const std::string& command) {
     if (lock < 0) throw std::runtime_error("Cannot open quota lock");
     bool locked=flock(lock, LOCK_EX | LOCK_NB)==0;
     loadRoute(dir);
-    if (!locked) return view(readState(path), now, true);
+    if (!locked || command!="uninstall-confirmed") {
+        try {state=readState(path);} catch(const std::exception&) {
+            auto out=view({},now,false); bool ru=out.at("russian").get<bool>();
+            auto msg=Value(std::string(ru?"Не удалось прочитать state.json. Проверьте права или переместите файл и повторите попытку.":"Cannot read state.json. Check permissions or move the file and retry."));
+            out["status"]=out["tooltip"]=msg;
+            if(command!="status") out["notice"]=msg;
+            return out;
+        }
+    }
+    if (!locked) return view(state, now, true);
     if(command=="uninstall-confirmed") {
         boundedSignOut();
         bool cleared=true;
@@ -197,7 +208,6 @@ Object run(const std::string& command) {
         if(rmdir(dir.c_str()) && errno!=ENOTEMPTY && errno!=EEXIST) throw std::runtime_error("Cannot remove state directory");
         return {{"uninstalled",Value(true)}};
     }
-    state = readState(path);
     if(command.rfind("route-test=",0)==0 || command.rfind("route-save=",0)==0) {
         auto out=view(state,now,false); bool ru=out.at("russian").get<bool>();
         const char* message;
@@ -253,21 +263,26 @@ Object run(const std::string& command) {
 
     auto next = number(state, "next");
     std::string loginNotice;
+    bool loginCompleted=false;
     auto seconds=polling::validated(number(state,"interval",10))*60;
     if(command=="status" && number(state,"failed") && number(state,"failure")==health::Offline && desktop::online()) refresh=true;
     if (refresh || now >= next || next > now + seconds) {
         try {
-            if (command == "login") account::signIn([ru](const std::string& code,const std::string& supplied, const account::Ready& ready) {
-                return desktop::presentCode(code,route::devicePage(routeposix::active,supplied),ru,ready);
+            if (command == "login") account::signIn([ru](const std::string& code,const std::string& supplied,const std::string& complete, const account::Ready& ready) {
+                return desktop::presentCode(code,route::devicePage(routeposix::active,supplied,complete),ru,ready);
             }, [] { return false; });
+            loginCompleted=command=="login";
             bool signedIn = account::signedIn();
+            if(loginCompleted && !signedIn) throw std::runtime_error("Sign in required");
             put(state, "signedIn", signedIn);
             if (signedIn) {
                 auto snapshot=account::readUsage();
                 auto recovery=health::observe(snapshot,number(state,"depleted"),
                     (number(state,"RECOVER_WEEK")?1:0)|(number(state,"RECOVER_FIVE")?2:0));
                 put(state,"depleted",recovery.depleted);
-                if(recovery.restored) desktop::notify(utf8(health::recoveryText(recovery.restored,ru)));
+                auto notify=[&](const std::string& msg){put(state,"notificationFailed",!desktop::notify(msg));};
+                if(recovery.restored) notify(utf8(health::recoveryText(recovery.restored,ru)));
+                put(state,"resetDetailsFailed",snapshot.resetDetailsFailed);
                 record(state,snapshot,now=std::time(nullptr));
                 const auto selected=view(state,now,false).at("LIMIT").get<std::string>();
                 const bool useFive = number(state,"week",-1)<0 || (selected=="five" && number(state,"five",-1)>=0);
@@ -278,7 +293,7 @@ Object run(const std::string& command) {
                     const auto action = quota::alertAction(pct, number(state, "threshold", -1), number(state, tag) != 0);
                     if (action == quota::AlertAction::Rearm) put(state, tag, 0);
                     if (action == quota::AlertAction::Notify && (selected=="both" || five == useFive)) {
-                        desktop::notify((ru ? "Осталось " : "Remaining: ") + std::to_string(pct) + "%");
+                        notify((ru ? "Осталось " : "Remaining: ") + std::to_string(pct) + "%");
                         put(state, tag, 1);
                     }
                 }
@@ -287,6 +302,8 @@ Object run(const std::string& command) {
             if(auto start=dynamic_cast<const account::DeviceStartError*>(&e)) loginNotice=account::deviceStartMessage(start->status,ru);
             put(state,"failed",1);
             auto failure=health::classify(e.what(),desktop::online()); put(state,"failure",failure);
+            if(loginNotice.empty() && (command=="login" || command=="refresh") && std::string_view(e.what())!="Cancelled")
+                loginNotice=utf8(health::failureNotice(failure,ru,loginCompleted,command=="login"));
             if(failure==health::Connection) seconds=std::min(seconds,60);
         }
         next = std::time(nullptr) + seconds;
@@ -321,6 +338,11 @@ int main(int argc, char** argv) {
             else command=argv[i];
         }
         auto result=run(command);
+#ifndef __APPLE__
+        // Panel actions do not render helper notices; GTK settings already do.
+        if(!showForm && (command=="login" || command=="refresh") && result.count("notice"))
+            if(!desktop::notify(result.at("notice").get<std::string>())) result["status"]=result.at("notice");
+#endif
         if(showForm && !result.count("uninstalled")) {
             result["routeMode"]=Value(routeposix::active.mode);
             result["routeAddress"]=Value(routeposix::active.address);

@@ -74,15 +74,18 @@ bool install(int build) {
         if(!SetEnvironmentVariableW(L"QUOTABAR_UPDATE_PARENT",pid.c_str())) return false;
         struct Reset {~Reset(){SetEnvironmentVariableW(L"QUOTABAR_UPDATE_PARENT",nullptr);}} reset;
         if(!MoveFileW(target.c_str(),backup.c_str())) return false;
-        if(!MoveFileW(temp,target.c_str())) {MoveFileW(backup.c_str(),target.c_str()); return false;}
+        if(!MoveFileW(temp,target.c_str())) {
+            if(!MoveFileW(backup.c_str(),target.c_str())) throw RollbackError(backup);
+            return false;
+        }
         STARTUPINFOW si{sizeof(si)}; PROCESS_INFORMATION pi{};
         if(!CreateProcessW(target.c_str(),args.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi)) {
-            if(MoveFileW(target.c_str(),temp)) MoveFileW(backup.c_str(),target.c_str());
+            if(!MoveFileW(target.c_str(),temp) || !MoveFileW(backup.c_str(),target.c_str())) throw RollbackError(backup);
             return false;
         }
         CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
         // The old image may still be mapped. Preserve it for manual rollback.
         return true;
-    } catch(...) {return false;}
+    } catch(const RollbackError&) {throw;} catch(...) {return false;}
 }
 }

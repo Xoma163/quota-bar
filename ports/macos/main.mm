@@ -61,7 +61,7 @@ static BOOL validState(NSDictionary* state, BOOL form) {
 #endif
     __weak QuotaBar* weakSelf=self;
     _preferences.command=^(NSString* command) {
-        if([command isEqual:@"github"]) [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://github.com/Xoma163/quota-bar"]];
+        if([command isEqual:@"github"]) [weakSelf openLink:@"https://github.com/Xoma163/quota-bar"];
         else if (![command isEqual:@"uninstall-confirmed"]) [weakSelf run:command];
     };
     _item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
@@ -184,11 +184,28 @@ static BOOL validState(NSDictionary* state, BOOL form) {
     [self add:_ru ? @"Выход" : @"Quit" command:@"quit" to:menu];
     _item.menu = menu;
 }
+- (void)openLink:(NSString*)address {
+    NSURL* page = address.length ? [NSURL URLWithString:address] : nil;
+    if (page && [NSWorkspace.sharedWorkspace openURL:page]) return;
+    NSAlert* alert = [NSAlert new];
+    alert.messageText = _ru ? @"Не удалось открыть ссылку в браузере" : @"Couldn’t open the link in your browser";
+    if (address.length) {
+        alert.informativeText = [NSString stringWithFormat:(_ru ? @"Откройте этот адрес вручную:\n%@" : @"Open this address manually:\n%@"), address];
+        [alert addButtonWithTitle:_ru ? @"Копировать ссылку" : @"Copy link"];
+    } else {
+        alert.informativeText = _ru ? @"Адрес недоступен. Обновите данные и повторите попытку." : @"No address is available. Refresh and try again.";
+    }
+    [alert addButtonWithTitle:_ru ? @"Закрыть" : @"Close"];
+    if ([alert runModal] == NSAlertFirstButtonReturn && address.length) {
+        [NSPasteboard.generalPasteboard clearContents];
+        [NSPasteboard.generalPasteboard setString:address forType:NSPasteboardTypeString];
+    }
+}
 - (void)action:(NSMenuItem*)sender {
     NSString* cmd = sender.representedObject;
     if ([cmd isEqual:@"settings"]) { [_preferences show]; [self run:@"peek"]; return; }
     if ([cmd isEqual:@"quit"]) { [_task terminate]; [NSApp terminate:nil]; }
-    else if ([cmd isEqual:@"usage"] && _state[@"usageUrl"]) [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:_state[@"usageUrl"]]];
+    else if ([cmd isEqual:@"usage"]) [self openLink:_state[@"usageUrl"]];
     else [self run:cmd];
 }
 @end

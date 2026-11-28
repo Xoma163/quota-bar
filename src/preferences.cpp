@@ -255,7 +255,11 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
         }
         if(LOWORD(wp)==IDC_THEME && index!=CB_ERR) {
             int mode=static_cast<int>(SendMessageW(box,CB_GETITEMDATA,index,0));
-            settings::write(L"theme",mode); applyTheme(w,mode); return TRUE;
+            if (settings::write(L"theme",mode)) applyTheme(w,mode);
+            else MessageBoxW(w,routeText(w,
+                L"Не удалось сохранить тему. Проверьте права на запись файла .ini рядом с программой и выберите тему снова.",
+                L"Could not save the theme. Check write permissions for the .ini file next to the app, then select the theme again."),L"QuotaBar",MB_ICONWARNING);
+            return TRUE;
         }
         if (index != CB_ERR) cmd = static_cast<int>(SendMessageW(box, CB_GETITEMDATA, index, 0));
     } else if (HIWORD(wp) == BN_CLICKED) {

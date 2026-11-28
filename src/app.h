@@ -18,7 +18,7 @@ private:
     static LRESULT CALLBACK dispatch(HWND window, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp);
     void tick();
-    void refresh(bool login = false);
+    void refresh(bool login = false, bool manual = false);
     bool busy() const { return pending_.valid() || signingOut_.valid() || installing_.valid(); }
     void openMenu();
     menu::State uiState() const;
@@ -38,6 +38,7 @@ private:
     std::future<int> checkingRelease_;
     std::future<bool> installing_;
     quota::Snapshot data_;
+    bool interactiveRead_ = false, loginRead_ = false, loginCompleted_ = false;
     std::future<quota::Snapshot> pending_;
     std::future<account::SignOutResult> signingOut_;
     std::atomic_bool quitting_{false};
