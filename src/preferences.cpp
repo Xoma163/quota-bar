@@ -3,6 +3,7 @@
 #include "poll_interval.h"
 #include "global_proxy.h"
 #include <exception>
+#include <thread>
 #include "settings.h"
 #include "release.h"
 #include "settings_schema.h"
@@ -14,10 +15,13 @@
 namespace {
 using Choice = std::pair<int, std::wstring>;
 constexpr int proxyLimit = 2048;
+constexpr UINT proxyTestDone = WM_APP + 5;
 LRESULT CALLBACK addressKeys(HWND w, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR) {
-    if (msg == WM_KEYDOWN && (wp == 'A' || wp == 'V') && (GetKeyState(VK_CONTROL) < 0) &&
+    const auto scan = (lp >> 16) & 0xff;
+    if ((msg == WM_KEYDOWN || msg == WM_CHAR) && (scan == 0x1e || scan == 0x2f) && (GetKeyState(VK_CONTROL) < 0) &&
         GetKeyState(VK_SHIFT) >= 0 && GetKeyState(VK_MENU) >= 0) {
-        if (wp == 'A') SendMessageW(w, EM_SETSEL, 0, -1);
+        if (msg == WM_CHAR) return 0;
+        if (scan == 0x1e) SendMessageW(w, EM_SETSEL, 0, -1);
         else SendMessageW(w, WM_PASTE, 0, 0);
         return 0;
     }
@@ -193,9 +197,19 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
     auto self = reinterpret_cast<Preferences*>(GetWindowLongPtrW(w, DWLP_USER));
     if (msg == WM_NCDESTROY && self) {
         self->window_ = nullptr;
-        self->current_.clear();
-        self->drafts_.clear();
         self->demo_ = true;
+        self->proxyLoaded_ = false;
+        self->proxyTest_ = 0;
+    }
+    if (msg == proxyTestDone) {
+        if (self && wp && self->proxyTest_ == wp) {
+            self->proxyTest_ = 0;
+            EnableWindow(GetDlgItem(w, IDC_PROXY_TEST), TRUE);
+            MessageBoxW(w, lp ? dialogText(w,L"Соединение установлено.",L"Connection succeeded.")
+                              : dialogText(w,L"Не удалось установить соединение.",L"Connection failed."),
+                        L"QuotaBar", lp ? MB_ICONINFORMATION : MB_ICONWARNING);
+        }
+        return TRUE;
     }
     if (msg == WM_NOTIFY) {
         const auto hdr = reinterpret_cast<NMHDR*>(lp);
@@ -232,54 +246,33 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
     if (msg != WM_COMMAND) return FALSE;
     int cmd = 0;
     const int id=LOWORD(wp);
-    auto stage=[&](int value) {
-        if(self && self->current_.count(id)) {
-            if(self->current_.at(id)==value) self->drafts_.erase(id);
-            else self->drafts_[id]=value;
-        }
-    };
     if (HIWORD(wp) == CBN_SELCHANGE) {
         HWND box = reinterpret_cast<HWND>(lp);
         auto index = SendMessageW(box, CB_GETCURSEL, 0, 0);
-        if (index != CB_ERR) stage(static_cast<int>(SendMessageW(box, CB_GETITEMDATA, index, 0)));
-        return TRUE;
-    } else if (HIWORD(wp) == BN_CLICKED) {
-        if(toggleCommand(id)) {
-            stage(IsDlgButtonChecked(w,id)==BST_CHECKED);
+        if (index == CB_ERR) return TRUE;
+        cmd = static_cast<int>(SendMessageW(box, CB_GETITEMDATA, index, 0));
+        if (id == IDC_THEME && cmd != CB_ERR) {
+            if (settings::write(L"theme", cmd)) {
+                applyMenuTheme();
+                applyTheme(w, cmd);
+            } else {
+                MessageBoxW(w,dialogText(w,L"Не удалось сохранить тему. Проверьте права на запись файла .ini рядом с программой и выберите тему снова.",
+                    L"Could not save the theme. Check write permissions for the .ini file next to the app, then select the theme again."),L"QuotaBar",MB_ICONWARNING);
+            }
             return TRUE;
         }
-        if(self && (id==IDC_PROXY_SAVE || id==IDC_CODEX_APPLY)) {
-            int page=TabCtrl_GetCurSel(GetDlgItem(w,IDC_TABS));
-            for(auto [tab,control]:pageItems) {
-                if(tab!=page) continue;
-                auto it=self->drafts_.find(control);
-                if(it==self->drafts_.end()) continue;
-                int value=it->second;
-                self->drafts_.erase(it);
-                if(control==IDC_THEME) {
-                    if(settings::write(L"theme",value)) applyTheme(w,value);
-                    else {
-                        self->drafts_[control]=value;
-                        MessageBoxW(w,dialogText(w,L"Не удалось сохранить тему. Проверьте права на запись файла .ini рядом с программой и выберите тему снова.",
-                            L"Could not save the theme. Check write permissions for the .ini file next to the app, then select the theme again."),L"QuotaBar",MB_ICONWARNING);
-                        return TRUE;
-                    }
-                    self->current_[control]=value;
-                } else {
-                    int toggle=toggleCommand(control);
-                    self->current_[control]=value;
-                    SendMessageW(GetWindow(w,GW_OWNER),commandMessage,toggle ? toggle : value,0);
-                    if(self->window_!=w) return TRUE;
-                }
-            }
-        }
+    } else if (HIWORD(wp) == BN_CLICKED) {
+        cmd = toggleCommand(id);
         switch (LOWORD(wp)) {
+        case IDC_PROXY_TEST:
         case IDC_PROXY_SAVE: {
             if (!self) return TRUE;
+            const bool testing = id == IDC_PROXY_TEST;
+            if (testing && self->proxyTest_) return TRUE;
             HWND edit = GetDlgItem(w, IDC_PROXY_URL);
-            if (!edit || !SendMessageW(edit,EM_GETMODIFY,0,0)) return TRUE;
+            if (!edit || (!testing && !SendMessageW(edit,EM_GETMODIFY,0,0))) return TRUE;
             const int length = GetWindowTextLengthW(edit);
-            if (!self->demo_ && !length && MessageBoxW(w, dialogText(w,
+            if (!testing && !self->demo_ && !length && MessageBoxW(w, dialogText(w,
                     L"Удалить сохранённый прокси и использовать системные настройки сети?",
                     L"Remove the saved proxy and use system network settings?"), L"QuotaBar",
                     MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) return TRUE;
@@ -287,12 +280,24 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
             wchar_t raw[proxyLimit + 1]{};
             std::string url;
             bool saved = false;
+            if (testing) {
+                static UINT_PTR sequence{};
+                self->proxyTest_ = ++sequence;
+                EnableWindow(GetDlgItem(w, IDC_PROXY_TEST), FALSE);
+            }
             try {
                 if (length <= proxyLimit && GetWindowTextW(edit, raw, proxyLimit + 1) == length) {
                     url.reserve(length);
                     for (int i = 0; i < length && raw[i] <= 127; ++i) url.push_back(static_cast<char>(raw[i]));
                     if (url.size() == static_cast<size_t>(length)) {
-                        if(self->demo_) proxysettings::curlUrl(url); // Validate only; never change the user's proxy in preview.
+                        if (testing) {
+                            std::thread([w, token=self->proxyTest_, draft=std::move(url)]() mutable {
+                                bool ok = false;
+                                try { ok = proxysettings::test(draft); } catch (const std::exception&) {}
+                                if (!draft.empty()) SecureZeroMemory(draft.data(), draft.size());
+                                PostMessageW(w, proxyTestDone, token, ok);
+                            }).detach();
+                        } else if(self->demo_) proxysettings::curlUrl(url); // Validate only; never change the user's proxy in preview.
                         else proxysettings::save(url);
                         saved = true;
                     }
@@ -300,16 +305,15 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
             } catch (const std::exception&) {}
             SecureZeroMemory(raw, sizeof raw);
             if (!url.empty()) SecureZeroMemory(url.data(), url.size());
-            if (saved) {
-                if(!self->demo_) SetWindowTextW(edit, L"");
+            if (testing) {
+                if (!saved) SendMessageW(w, proxyTestDone, self->proxyTest_, FALSE);
+            } else if (saved) {
                 SendMessageW(edit,EM_SETMODIFY,FALSE,0);
                 SendMessageW(edit, EM_EMPTYUNDOBUFFER, 0, 0);
             } else MessageBoxW(w, dialogText(w, L"Не удалось применить настройки прокси.",
                                             L"Could not apply proxy settings."), L"QuotaBar", MB_ICONWARNING);
             return TRUE;
         }
-        case IDC_CODEX_APPLY:
-            return TRUE;
         case IDC_LOGIN: cmd = menu::Login; break;
         case IDC_LOGOUT: cmd = menu::Logout; break;
         case IDC_UPDATE: cmd = menu::Updates; break;
@@ -325,6 +329,16 @@ INT_PTR CALLBACK Preferences::procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp) 
 void Preferences::sync(const menu::State& s) {
     if (!window_) return;
     demo_ = s.demo;
+    if (!proxyLoaded_) {
+        proxyLoaded_ = true;
+        if (!demo_) try {
+            auto url = proxysettings::load();
+            std::wstring value(url.begin(), url.end());
+            SetDlgItemTextW(window_, IDC_PROXY_URL, value.c_str());
+            if (!value.empty()) SecureZeroMemory(value.data(), value.size()*sizeof(wchar_t));
+            if (!url.empty()) SecureZeroMemory(url.data(), url.size());
+        } catch (const std::exception&) {}
+    }
     auto tr = [&](auto ru, auto en) { return s.russian ? ru : en; };
     auto ctl = [&](int id) { return GetDlgItem(window_, id); };
     auto set = [&](int id, const std::wstring& value) { text(ctl(id), value); };
@@ -362,26 +376,13 @@ void Preferences::sync(const menu::State& s) {
     EnableWindow(ctl(IDC_UPDATE), !s.checkingRelease);
     EnableWindow(ctl(IDC_PROXY_URL), TRUE);
     EnableWindow(ctl(IDC_UNINSTALL), !s.demo && !s.busy && !s.checkingRelease);
-    auto effective=[&](int id,int value) {
-        current_[id]=value;
-        auto it=drafts_.find(id);
-        if(it!=drafts_.end() && it->second!=value) return it->second;
-        drafts_.erase(id);
-        return value;
-    };
-    auto check=[&](int id,bool value) { CheckDlgButton(window_,id,effective(id,value) ? BST_CHECKED : BST_UNCHECKED); };
+    auto check=[&](int id,bool value) { CheckDlgButton(window_,id,value ? BST_CHECKED : BST_UNCHECKED); };
     check(IDC_SHOW_QUOTA_ICON,s.style.icon);
     check(IDC_STARTUP,settings::startsAtLogin());
     check(IDC_RECOVER_WEEK,s.recoverMask & 1);
     check(IDC_RECOVER_FIVE,s.recoverMask & 2);
     auto choose=[&](int id,const std::vector<Choice>& values,int value) {
-        int selected=effective(id,value);
-        if(selected!=value) {
-            bool available=false;
-            for(const auto& option:values) available |= option.first==selected;
-            if(!available) { drafts_.erase(id); selected=value; }
-        }
-        choices(ctl(id),values,selected);
+        choices(ctl(id),values,value);
     };
 
     static constexpr std::pair<std::string_view,int> commands[]{

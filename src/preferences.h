@@ -1,6 +1,5 @@
 #pragma once
 #include "menu.h"
-#include <map>
 
 class Preferences {
 public:
@@ -12,6 +11,7 @@ public:
 private:
     static INT_PTR CALLBACK procedure(HWND, UINT, WPARAM, LPARAM);
     HWND window_{};
-    std::map<int,int> current_, drafts_;
     bool demo_{true};
+    bool proxyLoaded_{};
+    UINT_PTR proxyTest_{};
 };

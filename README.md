@@ -10,6 +10,7 @@ QuotaBar shows your weekly and five-hour Codex limits side by side. Turn on aler
 
 **Features:**
 
+- HTTP and SOCKS5 proxies, with optional username and password.
 - Native indicator on the Windows taskbar, macOS menu bar, and GNOME and KDE Plasma panels.
 - Show one or both limits as a percentage, reset countdown, or reset date. The menu also shows available resets.
 - Set a low-quota threshold and choose recovery alerts separately for each limit.

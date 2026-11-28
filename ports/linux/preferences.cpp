@@ -9,9 +9,8 @@ struct Window {
     GtkWidget *window{}, *body{};
     std::string executable = std::filesystem::read_symlink("/proc/self/exe").string();
     bool busy{}, russian{};
-    bool modelBusy{}, proxyEdited{};
-    std::map<std::string,std::map<std::string,std::string>> drafts;
-    GtkEntryBuffer* proxyDraft=gtk_entry_buffer_new(nullptr,0);
+    bool modelBusy{};
+    GtkTextBuffer* proxyDraft=gtk_text_buffer_new(nullptr);
     ~Window() { g_object_unref(proxyDraft); }
     guint retry{};
 };
@@ -20,42 +19,31 @@ const std::string& string(const V& o,const char* k) { return o.get(k).get<std::s
 void invoke(Window*,const char*);
 void notice(Window*,const std::string&);
 
-bool saveProxy(Window* ui) {
-    if(!gtk_entry_buffer_get_length(ui->proxyDraft)) {
+gchar* proxyText(Window* ui) {
+    GtkTextIter start,end;
+    gtk_text_buffer_get_bounds(ui->proxyDraft,&start,&end);
+    return gtk_text_buffer_get_text(ui->proxyDraft,&start,&end,FALSE);
+}
+
+void saveProxy(Window* ui) {
+    if(!gtk_text_buffer_get_char_count(ui->proxyDraft)) {
         auto d=gtk_message_dialog_new(GTK_WINDOW(ui->window),GTK_DIALOG_MODAL,GTK_MESSAGE_QUESTION,GTK_BUTTONS_NONE,"%s",
             ui->russian?"Удалить сохранённый прокси?":"Clear the saved proxy?");
         gtk_dialog_add_buttons(GTK_DIALOG(d),ui->russian?"Отмена":"Cancel",GTK_RESPONSE_CANCEL,
             ui->russian?"Удалить":"Clear",GTK_RESPONSE_ACCEPT,nullptr);
         gtk_dialog_set_default_response(GTK_DIALOG(d),GTK_RESPONSE_CANCEL);
         int answer=gtk_dialog_run(GTK_DIALOG(d)); gtk_widget_destroy(d);
-        if(answer!=GTK_RESPONSE_ACCEPT || !ui->window || ui->busy || ui->modelBusy) return false;
+        if(answer!=GTK_RESPONSE_ACCEPT || !ui->window || ui->busy || ui->modelBusy) return;
     }
+    g_autofree gchar* text=proxyText(ui);
     try {
-        proxysettings::save(gtk_entry_buffer_get_text(ui->proxyDraft));
-        gtk_entry_buffer_set_text(ui->proxyDraft,"",0);
-        ui->proxyEdited=false;
-        return true;
+        proxysettings::save(text);
     } catch(...) {
         notice(ui,ui->russian?"Не удалось сохранить настройки прокси.":"Could not save proxy settings.");
-        return false;
     }
 }
 
 void click(GtkWidget* widget, gpointer data) {
-    auto id=static_cast<const char*>(g_object_get_data(G_OBJECT(widget),"field"));
-    if(id) {
-        auto tab=static_cast<const char*>(g_object_get_data(G_OBJECT(widget),"tab"));
-        auto base=static_cast<const char*>(g_object_get_data(G_OBJECT(widget),"base"));
-        std::string command;
-        if(GTK_IS_COMBO_BOX(widget)) {
-            auto value=gtk_combo_box_get_active_id(GTK_COMBO_BOX(widget));
-            if(!value || !*value) return;
-            command=value;
-        } else command=std::string(id)+(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(widget))?"=1":"=0");
-        auto& draft=static_cast<Window*>(data)->drafts[tab];
-        if(command==base) draft.erase(id); else draft[id]=command;
-        return;
-    }
     const char* cmd=GTK_IS_COMBO_BOX(widget)?gtk_combo_box_get_active_id(GTK_COMBO_BOX(widget)):
         static_cast<const char*>(g_object_get_data(G_OBJECT(widget),"command"));
     if(cmd && *cmd) invoke(static_cast<Window*>(data),cmd);
@@ -89,24 +77,11 @@ void render(Window* ui,const V& model) {
             section=gtk_box_new(GTK_ORIENTATION_VERTICAL,3); gtk_container_set_border_width(GTK_CONTAINER(section),5);
             gtk_container_add(GTK_CONTAINER(frame),section); previous=-1; continue;
         }
-        if(kind=="footer") {
-            auto button=gtk_button_new_with_label(caption);
-            gtk_widget_set_halign(button,GTK_ALIGN_END);
-            gtk_box_pack_end(GTK_BOX(pages.at(string(f,"tab"))),button,FALSE,FALSE,4);
-            g_object_set_data(G_OBJECT(button),"command",(gpointer)(string(f,"id")=="CODEX_APPLY"?"apply-codex":"apply-general"));
-            g_signal_connect(button,"clicked",G_CALLBACK(click),ui);
-            gtk_widget_set_sensitive(button,!ui->modelBusy);
-            continue;
-        }
         int index=static_cast<int>(f.get("row").get<double>());
         if(index!=previous) { row=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,5); gtk_box_pack_start(GTK_BOX(section),row,FALSE,FALSE,0); previous=index; }
         GtkWidget* item=nullptr;
         const auto& id=string(f,"id"); bool enabled=f.get("enabled").get<bool>();
-        const auto& tab=string(f,"tab"); auto& draft=ui->drafts[tab];
-        auto base=string(f,"value");
-        if(kind=="toggle") base=id+"="+base;
-        if(draft.count(id) && draft.at(id)==base) draft.erase(id);
-        const auto& value=draft.count(id)?draft.at(id):base;
+        const auto& value=string(f,"value");
         if(kind=="choice") {
             auto label=gtk_label_new(caption); gtk_label_set_xalign(GTK_LABEL(label),0); gtk_widget_set_size_request(label,160,-1);
             gtk_box_pack_start(GTK_BOX(row),label,FALSE,FALSE,0);
@@ -114,30 +89,33 @@ void render(Window* ui,const V& model) {
             for(const auto& opt:f.get("options").get<picojson::array>())
                 gtk_combo_box_text_append(combo,string(opt,"command").c_str(),string(opt,"text").c_str());
             gtk_combo_box_set_active_id(GTK_COMBO_BOX(item),value.c_str());
-        } else if(id=="PROXY_URL" && kind=="secret") {
-            auto label=gtk_label_new(caption); gtk_box_pack_start(GTK_BOX(row),label,FALSE,FALSE,0);
-            item=gtk_entry_new(); auto entry=GTK_ENTRY(item);
-            gtk_entry_set_input_purpose(entry,GTK_INPUT_PURPOSE_URL);
-            g_object_set(settings,"gtk-entry-password-hint-timeout",0,nullptr);
-            gtk_entry_set_buffer(entry,ui->proxyDraft);
-            g_signal_connect(entry,"changed",G_CALLBACK(+[](GtkEditable*,Window* ui){ui->proxyEdited=true;}),ui);
-            gtk_entry_set_placeholder_text(entry,ui->russian?"Новый URL прокси":"New proxy URL");
+            g_signal_connect(item,"changed",G_CALLBACK(click),ui);
+        } else if(id=="PROXY_URL") {
+            gtk_orientable_set_orientation(GTK_ORIENTABLE(row),GTK_ORIENTATION_VERTICAL);
+            auto label=gtk_label_new(caption); gtk_label_set_xalign(GTK_LABEL(label),0);
+            gtk_box_pack_start(GTK_BOX(row),label,FALSE,FALSE,0);
+            auto view=gtk_text_view_new_with_buffer(ui->proxyDraft);
+            gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(view),GTK_WRAP_CHAR);
+            gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(view),FALSE);
+            item=gtk_scrolled_window_new(nullptr,nullptr);
+            gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(item),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
+            gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(item),GTK_SHADOW_IN);
+            gtk_container_add(GTK_CONTAINER(item),view);
+            gtk_box_pack_start(GTK_BOX(row),item,FALSE,FALSE,0);
+            auto layout=gtk_widget_create_pango_layout(view,"M\nM\nM"); int height;
+            pango_layout_get_pixel_size(layout,nullptr,&height); g_object_unref(layout);
+            gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(item),height);
+            gtk_widget_set_sensitive(item,enabled);
+            continue;
         } else if(kind=="value") {
             item=gtk_label_new(caption); gtk_label_set_xalign(GTK_LABEL(item),0); gtk_label_set_ellipsize(GTK_LABEL(item),PANGO_ELLIPSIZE_END);
         } else {
             item=kind=="toggle"?gtk_check_button_new_with_label(caption):gtk_button_new_with_label(caption);
             if(id=="UNINSTALL") gtk_style_context_add_class(gtk_widget_get_style_context(item),GTK_STYLE_CLASS_DESTRUCTIVE_ACTION);
-            if(kind=="toggle") gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(item),value==id+"=1");
-            if(kind!="toggle") {
-                g_object_set_data_full(G_OBJECT(item),"command",g_strdup(string(f,"command").c_str()),g_free);
-                g_signal_connect(item,"clicked",G_CALLBACK(click),ui);
-            }
-        }
-        if(kind=="choice" || kind=="toggle") {
-            g_object_set_data_full(G_OBJECT(item),"tab",g_strdup(tab.c_str()),g_free);
-            g_object_set_data_full(G_OBJECT(item),"field",g_strdup(id.c_str()),g_free);
-            g_object_set_data_full(G_OBJECT(item),"base",g_strdup(base.c_str()),g_free);
-            g_signal_connect(item,kind=="toggle"?"toggled":"changed",G_CALLBACK(click),ui);
+            if(kind=="toggle") gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(item),value=="1");
+            auto command=id=="PROXY_TEST"?"proxy-test":id=="PROXY_SAVE"?"proxy-save":string(f,"command").c_str();
+            g_object_set_data_full(G_OBJECT(item),"command",g_strdup(command),g_free);
+            g_signal_connect(item,kind=="toggle"?"toggled":"clicked",G_CALLBACK(click),ui);
         }
         gtk_widget_set_sensitive(item,enabled);
         gtk_box_pack_start(GTK_BOX(row),item,TRUE,TRUE,0);
@@ -151,17 +129,35 @@ void notice(Window* ui,const std::string& text) {
 }
 void invoke(Window* ui,const char* cmd) {
     if(!ui->window || ui->busy) return;
-    std::string batch;
-    bool general=std::string_view(cmd)=="apply-general", codex=std::string_view(cmd)=="apply-codex";
-    if(general || codex) {
+    if(std::string_view(cmd)=="proxy-save") {
+        if(!ui->modelBusy) saveProxy(ui);
+        return;
+    }
+    if(std::string_view(cmd)=="proxy-test") {
         if(ui->modelBusy) return;
-        if(general && ui->proxyEdited && !saveProxy(ui)) return;
-        for(const auto& entry:ui->drafts[general?"general":"openai-codex"]) {
-            if(!batch.empty()) batch+=';';
-            batch+=entry.second;
-        }
-        if(batch.empty()) return;
-        batch.insert(0,general?"page-general=":"page-codex="); cmd=batch.c_str();
+        auto app=G_APPLICATION(gtk_window_get_application(GTK_WINDOW(ui->window)));
+        g_application_hold(app);
+        ui->busy=true;
+        gtk_widget_set_sensitive(ui->body,FALSE);
+        auto task=g_task_new(ui->window,nullptr,[](GObject* window,GAsyncResult* result,gpointer app){
+            auto ui=static_cast<Window*>(g_object_get_data(window,"preferences"));
+            bool ok=g_task_propagate_boolean(G_TASK(result),nullptr);
+            if(ui->window) {
+                ui->busy=false;
+                gtk_widget_set_sensitive(ui->body,TRUE);
+                notice(ui,ok?(ui->russian?"Соединение установлено.":"Connection succeeded."):
+                    (ui->russian?"Не удалось установить соединение.":"Connection failed."));
+            }
+            g_application_release(G_APPLICATION(app));
+        },app);
+        g_task_set_task_data(task,proxyText(ui),g_free);
+        g_task_run_in_thread(task,[](GTask* task,gpointer,gpointer draft,GCancellable*){
+            bool ok=false;
+            try { ok=proxysettings::test(static_cast<const char*>(draft)); } catch(...) {}
+            g_task_return_boolean(task,ok);
+        });
+        g_object_unref(task);
+        return;
     }
     if(std::string_view(cmd)=="github") {
         const char* url="https://github.com/Xoma163/quota-bar";
@@ -259,6 +255,7 @@ int linuxPreferences() {
         auto window=GTK_WIDGET(g_object_get_data(G_OBJECT(app),"preferences-window"));
         if(!window) {
             auto ui=new Window;
+            try { gtk_text_buffer_set_text(ui->proxyDraft,proxysettings::load().c_str(),-1); } catch(...) {}
             ui->window=gtk_application_window_new(app); gtk_window_set_default_size(GTK_WINDOW(ui->window),460,-1);
             window=ui->window;
             g_object_set_data(G_OBJECT(app),"preferences-window",window);

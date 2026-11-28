@@ -35,7 +35,8 @@ with tempfile.TemporaryDirectory() as home:
     assert pages['FORMAT'] == pages['LANGUAGE'] == 'general'
     assert pages['EMAIL'] == pages['LIMIT'] == pages['THRESHOLD'] == 'openai-codex'
     assert pages['VERSION'] == pages['UNINSTALL'] == 'about'
-    assert {f['tab'] for f in form['fields'] if f['kind']=='footer'} == {'general','openai-codex'}
+    assert not any(f['kind']=='footer' for f in form['fields'])
+    assert pages['PROXY_SAVE']==pages['PROXY_TEST']=='general'
     assert 'ABOUT_APPLY' not in pages
     before=(folder/'state.json').read_bytes()
     assert 'notice' in run('page-general=THEME=light;threshold=60')

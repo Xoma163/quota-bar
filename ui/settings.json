@@ -8,7 +8,7 @@
   "sections": [
     {"id":"NETWORK","label":["Network","Сеть"],"rows":[
       [{"id":"PROXY_URL","type":"secret","label":["Proxy (HTTP or SOCKS5)","Прокси (HTTP или SOCKS5)"]}],
-      [{"id":"PROXY_SAVE","type":"footer","label":["Apply","Применить"]}]
+      [{"id":"PROXY_TEST","type":"button","label":["Test connection","Проверить соединение"]},{"id":"PROXY_SAVE","type":"button","label":["Save","Сохранить"]}]
     ]},
     {"id":"INDICATOR", "label":["Indicator","Индикатор"], "rows":[
       [{"id":"THEME", "type":"choice", "label":["Settings theme","Тема настроек"], "options":[["system","System default","Как в системе"],["dark","Dark","Тёмная"],["light","Light","Светлая"]]}],
@@ -28,8 +28,7 @@
     ]},
     {"id":"NOTIFICATIONS", "label":["Notify when quota recovers","Уведомлять при восстановлении квоты"], "rows":[
       [{"id":"RECOVER_WEEK", "type":"toggle", "label":["Weekly limit","Недельный лимит"]}],
-      [{"id":"RECOVER_FIVE", "type":"toggle", "label":["Five-hour limit","Пятичасовой лимит"]}],
-      [{"id":"CODEX_APPLY","type":"footer","label":["Apply","Применить"]}]
+      [{"id":"RECOVER_FIVE", "type":"toggle", "label":["Five-hour limit","Пятичасовой лимит"]}]
     ]},
     {"id":"ACCOUNT", "label":["Account","Аккаунт"], "rows":[
       [{"id":"EMAIL", "type":"value", "label":["",""]}],

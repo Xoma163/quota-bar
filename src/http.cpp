@@ -15,11 +15,11 @@ Handle checked(HINTERNET handle) {
 }
 
 Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& headers,
-                 const std::string& body, std::size_t limit, bool release) {
+                 const std::string& body, std::size_t limit, bool release,const std::string* draft=nullptr) {
     std::wstring destination = host, target = path;
     INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT;
     DWORD access = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
-    const auto proxy = proxysettings::load();
+    const auto proxy = draft?*draft:proxysettings::load();
     if (!proxy.empty()) {
         auto url = L"https://" + destination + L":" + std::to_wstring(port) + target;
         return proxycurl::send(proxysettings::curlUrl(proxy), url, headers, body, limit, release);
@@ -32,7 +32,7 @@ Response perform(const wchar_t* host, const wchar_t* path, const std::wstring& h
                                               nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE));
     DWORD redirect = release ? WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     DWORD disabled = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
-    if (release && !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof disabled))
+    if ((release || draft) && !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof disabled))
         throw std::runtime_error("Network error");
     if (!WinHttpSetOption(request.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof redirect) ||
         !WinHttpSendRequest(request.get(), headers.c_str(), static_cast<DWORD>(headers.size()),
@@ -71,4 +71,10 @@ std::string releaseAsset(const std::wstring& path, std::size_t limit) {
     return perform(L"github.com", path.c_str(), {}, {}, limit, true).body;
 }
 
+}
+bool proxysettings::test(const std::string& draft) {
+    try {
+        auto status=http::perform(L"chatgpt.com",L"/backend-api/wham/usage",{}, {},1024*1024,false,&draft).status;
+        return status==200 || status==401;
+    } catch(...) {return false;}
 }

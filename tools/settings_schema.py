@@ -54,11 +54,11 @@ for section in schema['sections']:
             elif kind == 'button':
                 block.append(f'PUSHBUTTON "",{id},{8+100*i},{y},96,16')
             elif kind == 'secret':
-                block += [f'LTEXT "", {id}_LABEL, 8,{y},196,11', f'EDITTEXT {id},8,{y+12},196,14,ES_AUTOHSCROLL | WS_TABSTOP']
+                block += [f'LTEXT "", {id}_LABEL, 8,{y},196,11', f'EDITTEXT {id},8,{y+12},196,38,ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP']
             elif kind == 'toggle': block.append(f'AUTOCHECKBOX "",{id},8,{y},196,12')
             elif kind == 'value': block.append(f'LTEXT "",{id},8,{y},196,12,SS_NOPREFIX | SS_ENDELLIPSIS')
             else: raise ValueError(kind)
-        y += {'choice':16,'edit':42,'secret':29,'button':18,'toggle':14,'value':14,'footer':0}[cells[0]['type']]
+        y += {'choice':16,'edit':42,'secret':53,'button':18,'toggle':14,'value':14,'footer':0}[cells[0]['type']]
     y += 3
     controls += [f'GROUPBOX "",IDC_{section["id"]},3,{first},206,{y-first}', *block]; y += 3
     height = max(height, y+2)

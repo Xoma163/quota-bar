@@ -34,5 +34,6 @@ inline std::string curlUrl(const std::string& raw) {
     return socks?"socks5h://"+authority:raw;
 }
 std::string load();
+bool test(const std::string& draft);
 void save(const std::string&);
 }
