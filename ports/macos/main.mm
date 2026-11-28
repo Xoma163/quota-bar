@@ -78,15 +78,24 @@ static BOOL validState(NSDictionary* state, BOOL form) {
 - (void)run:(NSString*)command {
     if (_stopping) return;
     if ([command isEqual:@"STARTUP=0"] || [command isEqual:@"STARTUP=1"]) {
-        bool saved=macstartup::set([command isEqual:@"STARTUP=1"]);
+        const bool enabled=[command isEqual:@"STARTUP=1"];
+        const bool saved=macstartup::set(enabled);
         auto status=macstartup::state();
         [self redraw];
-        if(!saved || status==macstartup::State::RequiresApproval) {
-            NSAlert* alert=[NSAlert new];
-            alert.messageText=!saved ? (_ru ? @"Не удалось изменить автозапуск QuotaBar." : @"Could not change QuotaBar startup.") :
-                (_ru ? @"Разрешите QuotaBar в разделе «Объекты входа» системных настроек." : @"Allow QuotaBar in Login Items in System Settings.");
-            [alert beginSheetModalForWindow:_preferences.window completionHandler:nil];
+        NSAlert* alert=[NSAlert new];
+        if(enabled && status==macstartup::State::RequiresApproval) {
+            alert.messageText=_ru ? @"Автозапуск ждёт разрешения macOS." : @"Start at login needs macOS approval.";
+            alert.informativeText=_ru ? @"Разрешите QuotaBar в разделе «Объекты входа» системных настроек." : @"Allow QuotaBar in Login Items in System Settings.";
+        } else if(!saved || status!=(enabled ? macstartup::State::On : macstartup::State::Off)) {
+            alert.alertStyle=NSAlertStyleWarning;
+            alert.messageText=enabled ? (_ru ? @"Не удалось включить автозапуск QuotaBar." : @"Could not enable QuotaBar at login.") :
+                (_ru ? @"Не удалось выключить автозапуск QuotaBar." : @"Could not disable QuotaBar at login.");
+        } else {
+            alert.alertStyle=NSAlertStyleInformational;
+            alert.messageText=enabled ? (_ru ? @"Автозапуск QuotaBar включён." : @"QuotaBar will start at login.") :
+                (_ru ? @"Автозапуск QuotaBar выключен." : @"QuotaBar will not start at login.");
         }
+        [alert beginSheetModalForWindow:_preferences.window completionHandler:nil];
         return;
     }
     if ([command isEqual:@"uninstall"]) {

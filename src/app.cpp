@@ -352,10 +352,17 @@ void Application::command(int cmd) {
         if (!commandMode_ && signedIn_ && !busy() && !quitting_) signingOut_ = std::async(std::launch::async, account::signOut);
         break;
     case menu::Usage: if (!commandMode_) openUrl(window_, account::activeProvider().usageUrl, russian_); break;
-    case menu::Startup:
-        if (!settings::setStartAtLogin(!settings::startsAtLogin(),privacy_))
-            MessageBoxW(window_, tr(L"Не удалось изменить автозапуск", L"Could not change startup setting"), L"QuotaBar", MB_ICONERROR);
+    case menu::Startup: {
+        const bool enabled = !settings::startsAtLogin();
+        const bool saved = settings::setStartAtLogin(enabled, privacy_) && settings::startsAtLogin() == enabled;
+        if (preferences_.handle()) preferences_.sync(uiState());
+        const auto message = saved ? (enabled ? tr(L"Автозапуск QuotaBar включён.", L"QuotaBar will start at login.") :
+            tr(L"Автозапуск QuotaBar выключен.", L"QuotaBar will not start at login.")) :
+            tr(L"Не удалось изменить автозапуск QuotaBar.", L"Could not change QuotaBar startup.");
+        MessageBoxW(preferences_.handle() ? preferences_.handle() : window_, message, L"QuotaBar",
+                    MB_OK | (saved ? MB_ICONINFORMATION : MB_ICONWARNING));
         break;
+    }
     case menu::Weekly: case menu::FiveHour: case menu::Both:
         style_.limits = cmd == menu::Both ? indicator::Limits::Both : cmd == menu::FiveHour ? indicator::Limits::FiveHour : indicator::Limits::Weekly;
         save(L"displayLimits", static_cast<int>(style_.limits)); tick(); break;

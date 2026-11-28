@@ -133,9 +133,9 @@ macstartup::State macstartup::state() {
             case SMAppServiceStatusEnabled: return State::On;
             case SMAppServiceStatusRequiresApproval: return State::RequiresApproval;
             case SMAppServiceStatusNotRegistered:
-                return legacy(executable, LegacyAction::Inspect) == State::On ? State::On : State::Off;
             case SMAppServiceStatusNotFound:
-                return legacy(executable, LegacyAction::Inspect) == State::On ? State::On : State::Unavailable;
+                // An installed app can still attempt registration when no service is found.
+                return legacy(executable, LegacyAction::Inspect) == State::On ? State::On : State::Off;
         }
         return State::Unavailable;
     }

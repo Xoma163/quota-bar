@@ -97,7 +97,7 @@ void record(Object& state, const quota::Snapshot& snapshot, std::time_t now) {
     set("week", "weekReset", snapshot.weekly);
     set("five", "fiveReset", snapshot.fiveHour);
     put(state, "credits", snapshot.resetCredits.value_or(-1));
-    state.erase("resetExpiries");
+    state["resetExpiries"]=Value();
     if(snapshot.resetExpiries) {
         picojson::array dates;
         for(const auto& expiry:*snapshot.resetExpiries)
@@ -269,9 +269,19 @@ Object run(std::string command) {
     if(!locked) return view(state,now,true,commandMode);
 #ifndef __APPLE__
     if(command=="STARTUP=0" || command=="STARTUP=1") {
-        put(state,"startup",command.back()=='1');
-        writeState(path,state);
-        return view(state,now,false,commandMode);
+        const bool enabled=command.back()=='1';
+        auto before=state;
+        put(state,"startup",enabled);
+        bool saved=true;
+        try { writeState(path,state); }
+        catch(const std::exception&) { saved=false; state=std::move(before); }
+        auto result=view(state,now,false,commandMode);
+        const bool ru=result.at("russian").get<bool>();
+        result["notice"]=Value(std::string(!saved ?
+            (ru?"Не удалось изменить автозапуск QuotaBar.":"Could not change QuotaBar startup.") : enabled ?
+            (ru?"Автоматическое обновление лимитов включено.":"Automatic quota refresh is enabled.") :
+            (ru?"Автоматическое обновление лимитов выключено.":"Automatic quota refresh is disabled.")));
+        return result;
     }
     if(command=="panel-status") {
         if(!number(state,"startup",1)) return view(state,now,false,commandMode);
@@ -346,6 +356,11 @@ Object run(std::string command) {
     bool loginCompleted=false;
     auto seconds=polling::validated(number(state,"interval",10))*60;
     if(!commandMode && command=="status" && number(state,"failed") && number(state,"failure")==health::Offline && desktop::online()) refresh=true;
+    // Older caches stored the count but discarded the expiry dates.
+    if(command=="status" && number(state,"credits",-1)>0 && !state.count("resetExpiries")) {
+        state["resetExpiries"]=Value();
+        refresh=true;
+    }
     if (refresh || now >= next || next > now + seconds) {
         try {
             if (command == "login") account::signIn([ru](const std::string& code,const std::string& supplied,const std::string& complete, const account::Ready& ready) {

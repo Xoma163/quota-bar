@@ -64,7 +64,12 @@ with tempfile.TemporaryDirectory() as home:
     run('LANGUAGE=en')
     payload = json.dumps(dict(resets=dict(availableCount=3, expiresAt=[1893456000, None])))
     (folder/'usage-command.json').write_text(json.dumps(dict(enabled=True, text=f"printf '%s\\n' '{payload}'")))
-    for action in ('refresh','peek'):
+    legacy = json.loads(state_file.read_text())
+    legacy.update(commandMode=1, credits=3, next=int(time.time())+600)
+    legacy.pop('resetExpiries', None)
+    state_file.write_text(json.dumps(legacy))
+    assert run('peek')['creditDetails']==['Expiry details unavailable for some resets']
+    for action in ('status','peek','refresh'):
         details = run(action)
         assert details['commandMode'] and not details['signedIn'] and details['credits']==3
         assert details['creditDetails']==['Expires 2030-01-01 00:00', 'No expiry specified', 'Expiry details unavailable for some resets']
