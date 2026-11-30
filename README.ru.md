@@ -4,7 +4,11 @@
 
 QuotaBar показывает недельный и пятичасовой лимиты OpenAI Codex без открытия браузера.
 
-![Остаток лимита и время до сброса на панели задач Windows](docs/screenshots/windows-taskbar.png)
+| Платформа | Индикатор |
+| --- | --- |
+| Windows | <img src="docs/screenshots/windows-taskbar.png" height="30" alt="QuotaBar на панели задач Windows" style="display:inline-block;margin:0;vertical-align:middle"> |
+| macOS | <img src="docs/screenshots/macos-menubar.png" height="30" alt="QuotaBar в строке меню macOS" style="display:inline-block;margin:0;vertical-align:middle"> |
+| Linux (KDE Plasma) | <img src="docs/screenshots/linux-plasma-panel.png" height="30" alt="QuotaBar на панели KDE Plasma" style="display:inline-block;margin:0;vertical-align:middle"> |
 
 **Возможности:**
 
@@ -29,6 +33,8 @@ QuotaBar показывает недельный и пятичасовой ли�
 <details>
 <summary>Windows</summary>
 
+![Меню QuotaBar в Windows](docs/screenshots/windows-menu.png)
+
 | Общие | OpenAI Codex |
 | --- | --- |
 | ![Настройки индикатора](docs/screenshots/windows-general.png) | ![Настройки лимитов](docs/screenshots/windows-codex.png) |
@@ -43,6 +49,17 @@ QuotaBar показывает недельный и пятичасовой ли�
 | Общие | OpenAI Codex |
 | --- | --- |
 | ![Настройки индикатора в macOS](docs/screenshots/macos-general.png) | ![Настройки лимитов в macOS](docs/screenshots/macos-codex.png) |
+
+</details>
+
+<details>
+<summary>Linux (KDE Plasma)</summary>
+
+![Меню и индикатор QuotaBar на панели KDE Plasma](docs/screenshots/linux-plasma-menu.png)
+
+| Общие | OpenAI Codex |
+| --- | --- |
+| ![Настройки индикатора в Linux](docs/screenshots/linux-plasma-general.png) | ![Настройки лимитов в Linux](docs/screenshots/linux-plasma-codex.png) |
 
 </details>
 

@@ -4,7 +4,11 @@ English · [Русский](README.ru.md)
 
 QuotaBar shows your weekly and five-hour OpenAI Codex limits without opening a browser.
 
-![Remaining quota and reset countdown on the Windows taskbar](docs/screenshots/windows-taskbar.png)
+| Platform | Indicator |
+| --- | --- |
+| Windows | <img src="docs/screenshots/windows-taskbar.png" height="30" alt="QuotaBar on the Windows taskbar" style="display:inline-block;margin:0;vertical-align:middle"> |
+| macOS | <img src="docs/screenshots/macos-menubar.png" height="30" alt="QuotaBar in the macOS menu bar" style="display:inline-block;margin:0;vertical-align:middle"> |
+| Linux (KDE Plasma) | <img src="docs/screenshots/linux-plasma-panel.png" height="30" alt="QuotaBar on the KDE Plasma panel" style="display:inline-block;margin:0;vertical-align:middle"> |
 
 **Features:**
 
@@ -29,6 +33,8 @@ Run the portable `.exe` on Windows. See the [macOS first-launch guide](ports/mac
 <details>
 <summary>Windows</summary>
 
+![QuotaBar menu on Windows](docs/screenshots/windows-menu.png)
+
 | General | OpenAI Codex |
 | --- | --- |
 | ![Indicator settings](docs/screenshots/windows-general.png) | ![Quota settings](docs/screenshots/windows-codex.png) |
@@ -43,6 +49,17 @@ Run the portable `.exe` on Windows. See the [macOS first-launch guide](ports/mac
 | General | OpenAI Codex |
 | --- | --- |
 | ![Indicator settings on macOS](docs/screenshots/macos-general.png) | ![Quota settings on macOS](docs/screenshots/macos-codex.png) |
+
+</details>
+
+<details>
+<summary>Linux (KDE Plasma)</summary>
+
+![QuotaBar menu and indicator on the KDE Plasma panel](docs/screenshots/linux-plasma-menu.png)
+
+| General | OpenAI Codex |
+| --- | --- |
+| ![Indicator settings on Linux](docs/screenshots/linux-plasma-general.png) | ![Quota settings on Linux](docs/screenshots/linux-plasma-codex.png) |
 
 </details>
 
